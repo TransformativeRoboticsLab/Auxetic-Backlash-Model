@@ -49,6 +49,7 @@
   const selectedCellsMetric = document.getElementById("selectedCellsMetric");
   const selectedLockMetric = document.getElementById("selectedLockMetric");
   const activeLocksMetric = document.getElementById("activeLocksMetric");
+  const activeDilationLocksMetric = document.getElementById("activeDilationLocksMetric");
   const maxLiftMetric = document.getElementById("maxLiftMetric");
   const maxTiltMetric = document.getElementById("maxTiltMetric");
   const maxLockDriftMetric = document.getElementById("maxLockDriftMetric");
@@ -142,6 +143,7 @@
   const selectedCellKeys = new Set(["0,0"]);
   const cellDriveCommands = new Map();
   const xyLocks = new Map();
+  const dilationLocks = new Map();
   const pointer = new THREE.Vector2();
   const raycaster = new THREE.Raycaster();
   const selectableMeshes = [];
@@ -158,6 +160,7 @@
     source: new THREE.LineBasicMaterial({ color: 0x22a36f, transparent: true, opacity: 0.95 }),
     selectionSet: new THREE.LineBasicMaterial({ color: 0x4bb6ff, transparent: true, opacity: 0.9 }),
     lock: new THREE.MeshStandardMaterial({ color: 0xd9273f, roughness: 0.44, metalness: 0.1 }),
+    dilationLock: new THREE.MeshStandardMaterial({ color: 0x8a42d6, roughness: 0.44, metalness: 0.1 }),
   };
 
   const latticeRoot = new THREE.Group();
@@ -323,6 +326,8 @@
 
   function driveCommandForCell(row, col, envelope) {
     const key = cellKey(row, col);
+    const dilationLock = dilationLocks.get(key);
+    if (dilationLock) return clampDriveCommand(dilationLock.targetDriveDeg, envelope);
     const stored = cellDriveCommands.has(key)
       ? cellDriveCommands.get(key)
       : latestContactField?.field?.[row]?.[col] ?? contactRestDriveDeg(envelope);
@@ -330,7 +335,9 @@
   }
 
   function setDriveCommandForCell(row, col, value, envelope) {
-    cellDriveCommands.set(cellKey(row, col), clampDriveCommand(value, envelope));
+    const key = cellKey(row, col);
+    const dilationLock = dilationLocks.get(key);
+    cellDriveCommands.set(key, clampDriveCommand(dilationLock ? dilationLock.targetDriveDeg : value, envelope));
   }
 
   function selectedDriveCommand(envelope) {
@@ -342,9 +349,20 @@
     cellDriveCommands.clear();
     cellViews.forEach((rowViews) => {
       rowViews.forEach((cell) => {
-        setDriveCommandForCell(cell.row, cell.col, angleDeg, envelope);
+        const lock = dilationLocks.get(cellKey(cell.row, cell.col));
+        setDriveCommandForCell(cell.row, cell.col, lock ? lock.targetDriveDeg : angleDeg, envelope);
       });
     });
+  }
+
+  function applyDilationLocks(field, envelope) {
+    const lockedField = field.map((row) => row.slice());
+    dilationLocks.forEach((lock) => {
+      if (lockedField[lock.row]?.[lock.col] !== undefined) {
+        lockedField[lock.row][lock.col] = clampDriveCommand(lock.targetDriveDeg, envelope);
+      }
+    });
+    return lockedField;
   }
 
   function selectedCells() {
@@ -395,6 +413,7 @@
     field = Math.abs(command - previous[sourceRow][sourceCol]) < 1e-10
       ? previous.map((row) => row.slice())
       : window.RADBacklashState.advance(previous, sourceRow, sourceCol, command, researchAngularBacklashDeg());
+    field = applyDilationLocks(field, envelope);
     field.forEach((row, r) => row.forEach((value, c) => {
       deltaField[r][c] = value - restDrive;
       distance[r][c] = Math.abs(r - sourceRow) + Math.abs(c - sourceCol);
@@ -418,8 +437,11 @@
   function scaledContactField(contactField, scale) {
     if (!contactField) return null;
     const clampedScale = clamp(scale, 0, 1);
-    const field = contactField.field.map((row) => row.map((value) => contactField.restDrive + (value - contactField.restDrive) * clampedScale));
-    const deltaField = contactField.deltaField.map((row) => row.map((value) => value * clampedScale));
+    const field = applyDilationLocks(
+      contactField.field.map((row) => row.map((value) => contactField.restDrive + (value - contactField.restDrive) * clampedScale)),
+      null,
+    );
+    const deltaField = field.map((row) => row.map((value) => value - contactField.restDrive));
     let reach = 0;
     let dieOffRadius = 0;
     let maxAbs = 0;
@@ -1143,6 +1165,7 @@
       topMaterial: pair.top,
       bottomMaterial: pair.bottom,
       lockMarker: null,
+      dilationLockMarker: null,
       center: new THREE.Vector2(),
       z: 0,
       tiltX: 0,
@@ -1155,6 +1178,15 @@
   function createLockMarker() {
     const geometry = new THREE.TorusGeometry(CAD.siteRadiusMm * 1.08, 0.85, 8, 64);
     const marker = new THREE.Mesh(geometry, materials.lock);
+    marker.rotation.x = Math.PI / 2;
+    marker.visible = false;
+    lockMarkerRoot.add(marker);
+    return marker;
+  }
+
+  function createDilationLockMarker() {
+    const geometry = new THREE.TorusGeometry(CAD.siteRadiusMm * 0.94, 0.85, 8, 64);
+    const marker = new THREE.Mesh(geometry, materials.dilationLock);
     marker.rotation.x = Math.PI / 2;
     marker.visible = false;
     lockMarkerRoot.add(marker);
@@ -1215,6 +1247,10 @@
       const [row, col] = key.split(",").map(Number);
       if (row >= rows || col >= cols) xyLocks.delete(key);
     });
+    [...dilationLocks.keys()].forEach((key) => {
+      const [row, col] = key.split(",").map(Number);
+      if (row >= rows || col >= cols) dilationLocks.delete(key);
+    });
     [...cellDriveCommands.keys()].forEach((key) => {
       const [row, col] = key.split(",").map(Number);
       if (row >= rows || col >= cols) cellDriveCommands.delete(key);
@@ -1225,6 +1261,7 @@
       for (let col = 0; col < cols; col += 1) {
         const cell = createCell(row, col);
         cell.lockMarker = createLockMarker();
+        cell.dilationLockMarker = createDilationLockMarker();
         rowViews.push(cell);
         latticeRoot.add(cell.group);
       }
@@ -1887,10 +1924,17 @@
     cellViews.forEach((row) => {
       row.forEach((cell) => {
         const lock = lockForCell(cell.row, cell.col);
-        if (!cell.lockMarker) return;
-        cell.lockMarker.visible = Boolean(lock);
-        if (lock) cell.lockMarker.position.set(lock.targetX, lock.targetY,
-          (lock.lockZ === false ? cell.z : lock.targetZ || 0) + CAD.bodyThicknessMm * 2.25);
+        if (cell.lockMarker) {
+          cell.lockMarker.visible = Boolean(lock);
+          if (lock) cell.lockMarker.position.set(lock.targetX, lock.targetY,
+            (lock.lockZ === false ? cell.z : lock.targetZ || 0) + CAD.bodyThicknessMm * 2.25);
+        }
+        const dilationLock = dilationLocks.get(cellKey(cell.row, cell.col));
+        if (cell.dilationLockMarker) {
+          cell.dilationLockMarker.visible = Boolean(dilationLock);
+          if (dilationLock) cell.dilationLockMarker.position.set(cell.center.x, cell.center.y,
+            (cell.z || 0) + CAD.bodyThicknessMm * 2.5);
+        }
       });
     });
   }
@@ -1903,10 +1947,14 @@
       ? selectedLock.lockZ === false
         ? `XY @ (${selectedLock.targetX.toFixed(1)}, ${selectedLock.targetY.toFixed(1)}); Z free`
         : `XYZ @ (${selectedLock.targetX.toFixed(1)}, ${selectedLock.targetY.toFixed(1)}, ${selectedLock.targetZ.toFixed(2)})`
-      : selectedCellKeys.size > 1
-      ? `${lockedSelectedCount}/${selectedCellKeys.size} selected locked`
-      : "free";
+      : "";
+    const selectedDilationLock = dilationLocks.get(cellKey(selectedDriveCell.row, selectedDriveCell.col));
+    const lockLabels = [selectedLockMetric.textContent];
+    if (selectedDilationLock) lockLabels.push(`dilation @ ${selectedDilationLock.targetDriveDeg.toFixed(2)}°`);
+    selectedLockMetric.textContent = lockLabels.filter(Boolean).join("; ")
+      || (selectedCellKeys.size > 1 ? `${lockedSelectedCount}/${selectedCellKeys.size} selected position-locked` : "free");
     activeLocksMetric.textContent = String(xyLocks.size);
+    activeDilationLocksMetric.textContent = String(dilationLocks.size);
     maxLiftMetric.textContent = `${(report?.maxLift || 0).toFixed(3)} mm`;
     maxTiltMetric.textContent = `${(report?.maxTiltDeg || 0).toFixed(2)} deg`;
     maxLockDriftMetric.textContent = `${(report?.maxLockDrift || 0).toFixed(3)} mm`;
@@ -2454,7 +2502,8 @@
   function lockedDriveRange(envelope, requestedBLower, requestedBTop) {
     const selectedKey = cellKey(selectedDriveCell.row, selectedDriveCell.col);
     const key = JSON.stringify([rowCountInput.value, colCountInput.value, pinRadiusRatio(), plateThicknessMm(),
-      [...xyLocks.entries()], selectedKey, [...cellDriveCommands.entries()].filter(([key]) => key !== selectedKey), contactMemory, envelope]);
+      [...xyLocks.entries()], [...dilationLocks.entries()], selectedKey,
+      [...cellDriveCommands.entries()].filter(([key]) => key !== selectedKey), contactMemory, envelope]);
     if (lockedDriveRangeCache?.key === key) return lockedDriveRangeCache.range;
     const savedCommand = cellDriveCommands.get(selectedKey);
     const hadCommand = cellDriveCommands.has(selectedKey);
@@ -2508,7 +2557,7 @@
   function controlStateKey() {
     return JSON.stringify([aTopInput.value, actuationModeInput.value, rowCountInput.value, colCountInput.value,
       pinRadiusRatioInput.value, plateThicknessInput.value, showPinsInput.checked, showCenterLinesInput.checked,
-      selectedDriveCell, [...selectedCellKeys], [...xyLocks.entries()], [...cellDriveCommands.entries()]]);
+      selectedDriveCell, [...selectedCellKeys], [...xyLocks.entries()], [...dilationLocks.entries()], [...cellDriveCommands.entries()]]);
   }
 
   function updateMechanism(timeMs = 0) {
@@ -2561,7 +2610,8 @@
     if (enteringContactMode) {
       seedContactCommandsFromUniformDrive(aTopDeg, driveEnvelope);
     }
-    const range = contactMode && xyLocks.size > 1 && !jammed && driveEnvelope
+    const selectedDilationLock = dilationLocks.get(cellKey(selectedDriveCell.row, selectedDriveCell.col));
+    const range = contactMode && !selectedDilationLock && xyLocks.size > 1 && !jammed && driveEnvelope
       ? lockedDriveRange(driveEnvelope, requestedBLower, requestedBTop) : null;
     if (range) {
       aTopInput.step = "any";
@@ -2582,6 +2632,14 @@
     if (contactMode && (selectedDriveCommandDirty || animateInput.checked || (range && clamped))) {
       setDriveCommandForCell(selectedDriveCell.row, selectedDriveCell.col, aTopDeg, driveEnvelope);
     }
+    if (selectedDilationLock) {
+      aTopInput.disabled = true;
+      animateInput.checked = false;
+      animateInput.disabled = true;
+      animationHalfPeriodSecondsInput.disabled = true;
+      aTopInput.value = String(selectedDilationLock.targetDriveDeg);
+      aTopInput.title = "This cell's dilation is fixed. Unlock its dilation or select another cell to actuate.";
+    }
     selectedDriveCommandDirty = false;
     lastActuationMode = actuationModeInput.value;
 
@@ -2598,6 +2656,7 @@
       pinRadiusRatioInput.value,
       plateThicknessInput.value,
       JSON.stringify([...xyLocks.entries()]),
+      JSON.stringify([...dilationLocks.entries()]),
       JSON.stringify([...cellDriveCommands.entries()]),
       driveEnvelope ? driveEnvelope.min : "none",
       driveEnvelope ? driveEnvelope.max : "none",
@@ -2618,7 +2677,9 @@
     let contactField = contactMode ? contactDriveField(driveEnvelope) : null;
     latestContactField = contactField;
     latestRestSnapshot = contactField ? buildLatticeSnapshot(uniformDriveField(contactField.restDrive), requestedBLower, requestedBTop) : null;
-    let lattice = updateLatticeFromPose(pose, displayFrame, contactField?.field || null, requestedBLower, requestedBTop);
+    const displayedDriveField = contactField?.field
+      || (dilationLocks.size ? applyDilationLocks(uniformDriveField(aTopDeg), driveEnvelope) : null);
+    let lattice = updateLatticeFromPose(pose, displayFrame, displayedDriveField, requestedBLower, requestedBTop);
     if (contactField && latestPinFitReport && !latestPinFitReport.clear) {
       let low = 0;
       let high = 1;
@@ -2661,7 +2722,8 @@
     const bTopAttachWorld = displayFrame.mapPoint(pose.bTopAttachWorld);
     const residuals = pinResiduals(pose);
 
-    const effectiveDriveDeg = contactField ? contactField.field[selectedDriveCell.row][selectedDriveCell.col] : radToDeg(pose.aTopRad);
+    const effectiveDriveDeg = selectedDilationLock?.targetDriveDeg
+      ?? (contactField ? contactField.field[selectedDriveCell.row][selectedDriveCell.col] : radToDeg(pose.aTopRad));
     aTopOut.textContent = angleLabel(requestedATopDeg, degToRad(effectiveDriveDeg));
     residualMetric.textContent = `${aAttachWorld.distanceTo(bAttachWorld).toFixed(3)} mm`;
     pitchMetric.textContent = `${lattice.stepX.length().toFixed(1)} mm`;
@@ -2725,6 +2787,7 @@
       selected: { ...selectedDriveCell },
       selectedKeys: [...selectedCellKeys],
       commands: [...cellDriveCommands.entries()],
+      dilationLocks: [...dilationLocks.entries()],
       memory: contactMemory, translation: freeTranslation.slice(),
     };
     const failures = [];
@@ -2734,6 +2797,7 @@
         [1, 15],
         [15, 1],
       ].forEach(([rows, cols]) => {
+        dilationLocks.clear();
         rowCountInput.value = String(rows);
         colCountInput.value = String(cols);
         selectedDriveCell = { row: 0, col: 0 };
@@ -2790,6 +2854,8 @@
       saved.selectedKeys.forEach((key) => selectedCellKeys.add(key));
       cellDriveCommands.clear();
       saved.commands.forEach(([key, value]) => cellDriveCommands.set(key, value));
+      dilationLocks.clear();
+      saved.dilationLocks.forEach(([key, value]) => dilationLocks.set(key, value));
       rebuildLattice();
       contactMemory = saved.memory;
       freeTranslation = saved.translation;
@@ -2826,6 +2892,7 @@
       selected: { ...selectedDriveCell },
       selectedKeys: [...selectedCellKeys],
       commands: [...cellDriveCommands.entries()],
+      dilationLocks: [...dilationLocks.entries()],
       memory: contactMemory, translation: freeTranslation.slice(),
     };
     const failures = [];
@@ -2834,6 +2901,7 @@
       rowCountInput.value = String(rows);
       colCountInput.value = String(cols);
       selectedDriveCell = { row: sourceRow, col: sourceCol };
+      dilationLocks.clear();
       selectedCellKeys.clear();
       selectedCellKeys.add(cellKey(sourceRow, sourceCol));
       cellDriveCommands.clear();
@@ -2883,6 +2951,8 @@
       saved.selectedKeys.forEach((key) => selectedCellKeys.add(key));
       cellDriveCommands.clear();
       saved.commands.forEach(([key, value]) => cellDriveCommands.set(key, value));
+      dilationLocks.clear();
+      saved.dilationLocks.forEach(([key, value]) => dilationLocks.set(key, value));
       rebuildLattice();
       contactMemory = saved.memory;
       freeTranslation = saved.translation;
@@ -2924,6 +2994,7 @@
       selected: { ...selectedDriveCell },
       selectedKeys: [...selectedCellKeys],
       commands: [...cellDriveCommands.entries()],
+      dilationLocks: [...dilationLocks.entries()],
       memory: contactMemory, translation: freeTranslation.slice(),
       locks: [...xyLocks.entries()],
       lastMode: lastActuationMode,
@@ -2943,6 +3014,7 @@
       selectedCellKeys.add(cellKey(selectedDriveCell.row, selectedDriveCell.col));
       cellDriveCommands.clear();
       xyLocks.clear();
+      dilationLocks.clear();
       rebuildLattice();
       actuationModeInput.value = "uniform";
       lastActuationMode = "uniform";
@@ -3054,6 +3126,8 @@
       saved.commands.forEach(([key, value]) => cellDriveCommands.set(key, value));
       xyLocks.clear();
       saved.locks.forEach(([key, value]) => xyLocks.set(key, value));
+      dilationLocks.clear();
+      saved.dilationLocks.forEach(([key, value]) => dilationLocks.set(key, value));
       rebuildLattice();
       contactMemory = saved.memory;
       freeTranslation = saved.translation;
@@ -3081,6 +3155,7 @@
       selected: { ...selectedDriveCell },
       selectedKeys: [...selectedCellKeys],
       commands: [...cellDriveCommands.entries()],
+      dilationLocks: [...dilationLocks.entries()],
       locks: [...xyLocks.entries()],
       memory: contactMemory, translation: freeTranslation.slice(),
       lastMode: lastActuationMode,
@@ -3112,6 +3187,8 @@
       saved.commands.forEach(([key, value]) => cellDriveCommands.set(key, value));
       xyLocks.clear();
       saved.locks.forEach(([key, value]) => xyLocks.set(key, value));
+      dilationLocks.clear();
+      saved.dilationLocks.forEach(([key, value]) => dilationLocks.set(key, value));
       rebuildLattice();
       contactMemory = saved.memory;
       freeTranslation = saved.translation;
@@ -3146,25 +3223,38 @@
   };
 
   function lockSelectedCellXY() {
-    selectedCells().forEach((cell) => {
-      xyLocks.set(cellKey(cell.row, cell.col), {
-        row: cell.row,
-        col: cell.col,
-        targetX: cell.center.x,
-        targetY: cell.center.y,
-        targetZ: cell.z || 0,
-        targetDriveDeg: Number(aTopInput.value),
-        lockXY: true,
-        lockZ: positionLockModeInput.value !== "xy",
+    if (positionLockModeInput.value === "dilation") {
+      selectedCells().forEach((cell) => {
+        const key = cellKey(cell.row, cell.col);
+        const targetDriveDeg = actuationModeInput.value === "contact"
+          ? latestContactField?.field?.[cell.row]?.[cell.col] ?? cellDriveCommands.get(key) ?? Number(aTopInput.value)
+          : Number(aTopInput.value);
+        dilationLocks.set(key, { row: cell.row, col: cell.col, targetDriveDeg });
+        cellDriveCommands.set(key, targetDriveDeg);
       });
-    });
+    } else {
+      selectedCells().forEach((cell) => {
+        xyLocks.set(cellKey(cell.row, cell.col), {
+          row: cell.row,
+          col: cell.col,
+          targetX: cell.center.x,
+          targetY: cell.center.y,
+          targetZ: cell.z || 0,
+          targetDriveDeg: Number(aTopInput.value),
+          lockXY: true,
+          lockZ: positionLockModeInput.value !== "xy",
+        });
+      });
+    }
     lastMechanismUpdateKey = "";
     updateMechanism();
   }
 
   function unlockSelectedCellXY() {
     selectedCells().forEach((cell) => {
-      xyLocks.delete(cellKey(cell.row, cell.col));
+      const key = cellKey(cell.row, cell.col);
+      if (positionLockModeInput.value === "dilation") dilationLocks.delete(key);
+      else xyLocks.delete(key);
     });
     lastMechanismUpdateKey = "";
     updateMechanism();
@@ -3172,6 +3262,7 @@
 
   function clearXYLocks() {
     xyLocks.clear();
+    dilationLocks.clear();
     lastMechanismUpdateKey = "";
     updateMechanism();
   }

@@ -78,21 +78,23 @@
           <h2>Boundary Constraints</h2>
           <label class="toggle"><input id="multiSelectMode" type="checkbox" /> Multi-select cells</label>
           <label>
-            Position lock axes
+            Lock condition
             <select id="positionLockMode">
-              <option value="xyz">XYZ fixed</option>
-              <option value="xy">XY fixed, Z free</option>
+              <option value="xyz">Position: XYZ fixed</option>
+              <option value="xy">Position: XY fixed, Z free</option>
+              <option value="dilation">Dilation fixed, XY free</option>
             </select>
           </label>
           <div class="button-row">
-            <button id="lockSelectedXY" type="button">Lock selected position</button>
-            <button id="unlockSelectedXY" type="button">Unlock selected position</button>
+            <button id="lockSelectedXY" type="button">Lock selected condition</button>
+            <button id="unlockSelectedXY" type="button">Unlock selected condition</button>
           </div>
-          <button id="clearXYLocks" type="button">Clear all locks</button>
+          <button id="clearXYLocks" type="button">Clear all constraints</button>
           <dl>
             <div><dt>selected cells</dt><dd id="selectedCellsMetric">r1 c1</dd></div>
             <div><dt>selected lock</dt><dd id="selectedLockMetric">free</dd></div>
-            <div><dt>active locks</dt><dd id="activeLocksMetric">0</dd></div>
+            <div><dt>active position locks</dt><dd id="activeLocksMetric">0</dd></div>
+            <div><dt>active dilation locks</dt><dd id="activeDilationLocksMetric">0</dd></div>
             <div><dt>max Z above origin</dt><dd id="maxLiftMetric">0.000 mm</dd></div>
             <div><dt>max tilt</dt><dd id="maxTiltMetric">0.00 deg</dd></div>
             <div><dt>max lock drift</dt><dd id="maxLockDriftMetric">0.000 mm</dd></div>
@@ -159,7 +161,7 @@
         </section>
 
         <p class="note">
-          Contact propagation uses b = D - d, b_norm = b/L, Delta phi = asin(b/L), exact pin tilt from d + t sin(phi) = D cos(phi), and XY locks that force Z/tilt only when planar spacing becomes incompatible.
+          Position locks constrain cell centers. Dilation locks hold the selected cell's current contact drive angle, which sets its in-plane pitch, while leaving its X/Y center free. Position and dilation locks can be applied independently.
         </p>
       </aside>
 

@@ -1,0 +1,15 @@
+{
+  "lattice": { "rows": 1, "cols": 8, "hole": 3.4, "pin": 3.0, "q0": 45 },
+  "params": { "gravity": 9810 },
+  "actions": [
+    { "mode": "free", "cells": "all" },
+    { "anchor": [0, 0], "z": true },
+    { "anchor": [0, 7], "z": true },
+    { "mode": "driven", "cell": [0, 3] },
+    { "settle": 3000, "reference": true },
+    { "snapshot": "hanging", "source": [0, 3] },
+    { "target": 52, "cell": [0, 3] },
+    { "settle": 6000 },
+    { "snapshot": "actuated", "source": [0, 3] }
+  ]
+}

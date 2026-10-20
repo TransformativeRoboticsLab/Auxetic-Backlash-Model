@@ -1,0 +1,16 @@
+{
+  "name": "rad-lattice-v3",
+  "version": "3.0.0",
+  "private": true,
+  "description": "Backlash and contact simulation of RAD auxetic mechanical-metamaterial lattices (browser + Node).",
+  "main": "core/index.js",
+  "scripts": {
+    "start": "node cli/serve.js",
+    "test": "node --test tests/*.test.js",
+    "range": "node cli/rad.js range",
+    "backlash": "node cli/rad.js backlash",
+    "hysteresis": "node cli/rad.js hysteresis",
+    "clearance": "node cli/rad.js clearance"
+  },
+  "engines": { "node": ">=18" }
+}

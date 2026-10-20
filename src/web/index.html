@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RAD Backlash Lattice</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <section class="viewer" aria-label="Lattice view">
+        <header class="topbar">
+          <div>
+            <h1>RAD Backlash &amp; Contact Lattice</h1>
+            <p id="modelLine">Quasi-static rigid multibody · pin clearance · body contact</p>
+          </div>
+          <div class="stats" id="perfLine">–</div>
+        </header>
+        <div id="mount" class="mount"></div>
+        <div class="viewbar" role="group" aria-label="View">
+          <button type="button" data-view="iso" aria-pressed="true">Iso</button>
+          <button type="button" data-view="top" aria-pressed="false">Top</button>
+          <button type="button" data-view="front" aria-pressed="false">Front</button>
+          <button type="button" id="fitView">Fit</button>
+          <label class="inline"><input type="checkbox" id="follow" checked /> Follow</label>
+        </div>
+        <div class="legend" id="legend"></div>
+        <div class="hint">Click: select cell · Shift-click: set probe · Drag: orbit · Right/Shift-drag: pan · Wheel: zoom</div>
+      </section>
+
+      <aside class="panel" aria-label="Controls">
+        <section>
+          <h2>Lattice</h2>
+          <div class="grid2">
+            <label>Rows <input id="rows" type="number" min="1" max="30" value="1" /></label>
+            <label>Columns <input id="cols" type="number" min="1" max="30" value="10" /></label>
+            <label>Hole Ø (mm) <input id="holeD" type="number" min="0.5" max="6" step="0.05" value="3.4" /></label>
+            <label>Pin Ø (mm) <input id="pinD" type="number" min="0.5" max="6" step="0.05" value="3.0" /></label>
+            <label>Centre pin Ø (mm) <input id="hubPinD" type="number" min="0.5" max="6" step="0.05" placeholder="same" /></label>
+            <label>Axial play e (mm) <input id="axialPlay" type="number" min="0" max="5" step="0.05" value="0.5" /></label>
+            <label>Start angle (°) <input id="q0" type="number" min="27" max="63" step="0.5" value="45" /></label>
+            <label>Shape
+              <select id="shape">
+                <option value="rect">Rectangle</option>
+                <option value="disk">Disk</option>
+                <option value="ring">Ring (hole)</option>
+              </select>
+            </label>
+          </div>
+          <button id="rebuild" type="button" class="primary">Build lattice</button>
+          <dl class="metrics">
+            <div><dt>pin backlash b = D − d</dt><dd id="mPlay">–</dd></div>
+            <div><dt>angular backlash / pin</dt><dd id="mAng">–</dd></div>
+            <div><dt>tilt per plate θ<sub>max</sub></dt><dd id="mTilt">–</dd></div>
+            <div><dt>joint tilt α<sub>max</sub> (floating pin)</dt><dd id="mAlpha">–</dd></div>
+            <div><dt>preload limit e / r<sub>c</sub></dt><dd id="mPre">–</dd></div>
+          </dl>
+        </section>
+
+        <section>
+          <h2>Scenario</h2>
+          <select id="preset">
+            <option value="uniform">All cells servo-driven (uniform)</option>
+            <option value="single-free" selected>One actuator, others free (backlash propagation)</option>
+            <option value="single-locked">One actuator, others dilation-locked</option>
+            <option value="all-free">All cells free (passive)</option>
+          </select>
+          <button id="applyPreset" type="button">Apply scenario</button>
+          <label>All driven targets <output id="globalOut">45.0°</output>
+            <input id="globalTarget" type="range" min="10" max="80" step="0.1" value="45" />
+          </label>
+        </section>
+
+        <section>
+          <h2>Target shape <span class="tag" id="shapeTag">idle</span></h2>
+          <div class="grid2">
+            <label>Surface
+              <select id="tgtType">
+                <option value="dome">Dome</option>
+                <option value="bump">Gaussian bump</option>
+                <option value="cylinder">Cylinder (bend along columns)</option>
+                <option value="saddle">Saddle</option>
+                <option value="wave">Wave</option>
+                <option value="expression">Expression z(un, vn)</option>
+                <option value="points">Points file (u, v, z mm)</option>
+              </select>
+            </label>
+            <label>Height H (mm) <input id="tgtHeight" type="number" step="0.5" value="-8" /></label>
+          </div>
+          <label id="tgtExprRow" hidden>z = <input id="tgtExpr" type="text" value="H*(1-un*un)*(1-vn*vn)" style="width:100%" /></label>
+          <label id="tgtFileRow" hidden>Points CSV <input id="tgtFile" type="file" accept=".csv,.txt" /></label>
+          <div class="grid2">
+            <label>Strategy
+              <select id="tgtStrategy">
+                <option value="freeform">Free-form (boundary + dilation + loads)</option>
+                <option value="mold">Mold, lock, correct (RLABS)</option>
+              </select>
+            </label>
+            <label>Boundary anchors
+              <select id="tgtBoundary">
+                <option value="perimeter">Perimeter (XYZ at target height)</option>
+                <option value="ends">Two opposite edges</option>
+                <option value="corners">Corners</option>
+                <option value="none">None</option>
+              </select>
+            </label>
+            <label>Actuated cells
+              <select id="tgtActuators">
+                <option value="all">All interior cells</option>
+                <option value="grid:2">Every 2nd cell</option>
+                <option value="grid:3">Every 3rd cell</option>
+              </select>
+            </label>
+            <label>Other cells
+              <select id="tgtOthers">
+                <option value="free">Free (backlash propagation)</option>
+                <option value="locked">Dilation-locked</option>
+              </select>
+            </label>
+            <label>Refinement iterations <input id="tgtIters" type="number" min="0" max="30" value="4" /></label>
+          </div>
+          <label class="toggle"><input type="checkbox" id="tgtLock" checked /> Lock every cell when done</label>
+          <label class="toggle"><input type="checkbox" id="tgtShow" checked /> Show target surface</label>
+          <div class="row">
+            <button type="button" id="tgtPreview">Preview</button>
+            <button type="button" id="tgtRun" class="primary">Shape lattice</button>
+            <button type="button" id="tgtStop" disabled>Stop</button>
+            <button type="button" id="tgtExport">Plan JSON</button>
+          </div>
+          <dl class="metrics">
+            <div><dt>base angle / max dilation</dt><dd id="tgtBase">–</dd></div>
+            <div><dt>anchors / actuators</dt><dd id="tgtCounts">–</dd></div>
+            <div><dt>height error RMS (max)</dt><dd id="tgtErr">–</dd></div>
+            <div><dt>relative to target range</dt><dd id="tgtRel">–</dd></div>
+          </dl>
+          <canvas id="tgtChart" width="320" height="120" aria-label="Height error per refinement iteration"></canvas>
+        </section>
+
+        <section>
+          <h2>Selected cell <span id="selName" class="tag">r1 c1</span></h2>
+          <div class="seg" role="group" aria-label="Cell mode" id="modeSeg">
+            <button type="button" data-mode="driven">Driven</button>
+            <button type="button" data-mode="free">Free</button>
+            <button type="button" data-mode="locked">Locked</button>
+          </div>
+          <label>Target angle <output id="targetOut">45.0°</output>
+            <input id="target" type="range" min="10" max="80" step="0.1" value="45" />
+          </label>
+          <div class="row">
+            <button type="button" id="anchorXY">Anchor XY</button>
+            <button type="button" id="anchorXYZ">Anchor XYZ</button>
+            <button type="button" id="anchorClamp">Clamp</button>
+            <button type="button" id="release">Release</button>
+          </div>
+          <label>Vertical load on cell (N, + up) <input id="cellLoad" type="number" step="0.01" value="0" /></label>
+          <label class="toggle"><input type="checkbox" id="animate" /> Sweep target</label>
+          <div class="grid2">
+            <label>Sweep min (°) <input id="sweepMin" type="number" value="35" step="1" /></label>
+            <label>Sweep max (°) <input id="sweepMax" type="number" value="58" step="1" /></label>
+          </div>
+          <dl class="metrics">
+            <div><dt>measured angle</dt><dd id="selQ">–</dd></div>
+            <div><dt>tracking error</dt><dd id="selErr">–</dd></div>
+            <div><dt>local dilation</dt><dd id="selDil">–</dd></div>
+            <div><dt>height z</dt><dd id="selZ">–</dd></div>
+            <div><dt>top vs bottom tilt</dt><dd id="selTB">–</dd></div>
+            <div><dt>top vs bottom offset</dt><dd id="selTBo">–</dd></div>
+            <div><dt>servo torque</dt><dd id="selTorque">–</dd></div>
+            <div><dt>anchor reaction</dt><dd id="selReact">–</dd></div>
+          </dl>
+        </section>
+
+        <section>
+          <h2>Solver</h2>
+          <div class="grid2">
+            <label>Mode
+              <select id="solverMode">
+                <option value="quasistatic">Quasi-static</option>
+                <option value="dynamic">Dynamic (inertia)</option>
+              </select>
+            </label>
+            <label>Substeps / frame <input id="substeps" type="number" min="1" max="64" value="4" /></label>
+            <label>Servo rate (°/substep) <input id="driveRate" type="number" min="0.01" max="5" step="0.05" value="0.25" /></label>
+            <label>Servo stall (N·mm) <input id="stallTorque" type="number" min="1" step="10" value="180" /></label>
+            <label>Free-joint friction (N·mm) <input id="freeFriction" type="number" min="0" step="0.5" value="2" /></label>
+          </div>
+          <label class="toggle"><input type="checkbox" id="gravity" /> Gravity 9.81 m/s² (acts once a cell is anchored in Z)</label>
+          <label class="toggle"><input type="checkbox" id="contacts" checked /> Body–body contact</label>
+          <label class="toggle"><input type="checkbox" id="paused" /> Pause</label>
+          <dl class="metrics">
+            <div><dt>pins engaged</dt><dd id="mEngaged">–</dd></div>
+            <div><dt>max pin over-extension</dt><dd id="mViol">–</dd></div>
+            <div><dt>max penetration</dt><dd id="mPen">–</dd></div>
+            <div><dt>bodies touching</dt><dd id="mTouch">–</dd></div>
+            <div><dt>max servo error</dt><dd id="mErr">–</dd></div>
+            <div><dt>mean dilation</dt><dd id="mDil">–</dd></div>
+            <div><dt>height range</dt><dd id="mZ">–</dd></div>
+            <div><dt>max top/bottom tilt</dt><dd id="mTB">–</dd></div>
+          </dl>
+        </section>
+
+        <section>
+          <h2>Forces <span class="tag" id="forceTag">live</span></h2>
+          <button type="button" id="solveStatics">Solve static forces</button>
+          <dl class="metrics">
+            <div><dt>weight carried</dt><dd id="fWeight">–</dd></div>
+            <div><dt>anchor reactions Σz</dt><dd id="fReact">–</dd></div>
+            <div><dt>max pin force</dt><dd id="fPin">–</dd></div>
+            <div><dt>max centre-pin force</dt><dd id="fHub">–</dd></div>
+            <div><dt>max contact force</dt><dd id="fContact">–</dd></div>
+            <div><dt>max servo torque</dt><dd id="fServo">–</dd></div>
+          </dl>
+        </section>
+
+        <section>
+          <h2>Display</h2>
+          <label>Colour cells by
+            <select id="colorBy">
+              <option value="dq">Δ angle from reference</option>
+              <option value="q">Drive angle</option>
+              <option value="dilation">Local dilation</option>
+              <option value="z">Height</option>
+              <option value="mode">Cell mode</option>
+              <option value="tb">Top vs bottom tilt</option>
+              <option value="torque">Servo torque</option>
+              <option value="shapeErr">Target height error</option>
+            </select>
+          </label>
+          <div class="row">
+            <button type="button" id="setRef">Set reference</button>
+            <button type="button" id="clearTrace">Clear trace</button>
+          </div>
+          <label>Exaggerate out-of-plane <output id="exagOut">×1</output>
+            <input id="exaggerate" type="range" min="1" max="40" step="1" value="1" />
+          </label>
+          <label class="toggle"><input type="checkbox" id="showPins" checked /> Pins (red = at clearance, deeper = more force)</label>
+          <label class="toggle"><input type="checkbox" id="showContacts" checked /> Contact markers</label>
+        </section>
+
+        <section>
+          <h2>Die-off <span class="tag" id="dieTag">–</span></h2>
+          <canvas id="dieChart" width="320" height="140" aria-label="Maximum angle change against grid distance from the selected cell"></canvas>
+          <h2>Hysteresis <span class="tag" id="probeTag">no probe</span></h2>
+          <canvas id="hystChart" width="320" height="160" aria-label="Probe cell angle against selected cell command"></canvas>
+        </section>
+
+        <section>
+          <h2>Export</h2>
+          <div class="row">
+            <button type="button" id="exportJson">State JSON</button>
+            <button type="button" id="exportCsv">Cells CSV</button>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <script src="./vendor/three.min.js"></script>
+    <script src="../core/geometry.js"></script>
+    <script src="../core/lattice.js"></script>
+    <script src="../core/solver.js"></script>
+    <script src="../core/analysis.js"></script>
+    <script src="../core/inverse.js"></script>
+    <script src="./charts.js"></script>
+    <script src="./renderer.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>
