@@ -5,4 +5,6 @@ module.exports = {
   solver: require("./solver.js"),
   analysis: require("./analysis.js"),
   inverse: require("./inverse.js"),
+  plot: require("./plot.js"),
+  paper: require("./paper.js"),
 };

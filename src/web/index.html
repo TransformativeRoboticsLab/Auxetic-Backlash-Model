@@ -4,7 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>RAD Backlash Lattice</title>
-    <link rel="icon" href="data:," />
+    <meta name="description" content="Backlash and contact simulator for RAD auxetic lattices, with the RoboSoft 2027 paper's experiments." />
+    <meta name="theme-color" content="#2f6fde" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
@@ -18,6 +21,23 @@
           <div class="stats" id="perfLine">–</div>
         </header>
         <div id="mount" class="mount"></div>
+        <button type="button" id="expBack" class="primary exp-back" hidden>Back to results</button>
+        <div id="expView" class="exp-view" hidden aria-live="polite">
+          <div class="exp-head">
+            <div>
+              <h2 id="expTitle">Paper experiments</h2>
+              <p id="expDesc" class="muted">Choose an experiment on the right and press Run, or run them all and download the report.</p>
+            </div>
+            <div class="row">
+              <button type="button" id="expShow3D" disabled>3D field</button>
+              <button type="button" id="expCSV" disabled>CSV</button>
+              <button type="button" id="expJSON" disabled>JSON</button>
+              <button type="button" id="expSVG" disabled>Charts (SVG)</button>
+              <button type="button" id="expShare" disabled>Copy link</button>
+            </div>
+          </div>
+          <div id="expBody" class="exp-body"></div>
+        </div>
         <div class="viewbar" role="group" aria-label="View">
           <button type="button" data-view="iso" aria-pressed="true">Iso</button>
           <button type="button" data-view="top" aria-pressed="false">Top</button>
@@ -30,7 +50,37 @@
       </section>
 
       <aside class="panel" aria-label="Controls">
-        <section>
+        <nav class="tabs" role="tablist" aria-label="Workspace">
+          <button type="button" role="tab" data-tab="simulate" aria-selected="true">Simulate</button>
+          <button type="button" role="tab" data-tab="experiments" aria-selected="false">Paper experiments</button>
+          <button type="button" role="tab" data-tab="shape" aria-selected="false">Target shape</button>
+        </nav>
+
+        <section data-tab="experiments" hidden>
+          <h2>RADs paper (RoboSoft 2027) <span class="tag" id="expStatus">not run</span></h2>
+          <p class="muted small">Reduced-order backlash model of the paper (Eqns. 1–5). Model checks use the 3D contact solver and are slower.</p>
+          <div class="row">
+            <button type="button" id="expRunAll" class="primary">Run all</button>
+            <button type="button" id="expReport" disabled>Download report</button>
+          </div>
+          <label class="toggle"><input type="checkbox" id="expHifi" /> Include 3D model checks in Run all (minutes)</label>
+          <ul id="expList" class="exp-list"></ul>
+        </section>
+
+        <section data-tab="experiments" hidden id="expParamsSection">
+          <h2>Parameters <span class="tag" id="expSel">–</span></h2>
+          <form id="expParams" class="grid2" onsubmit="return false"></form>
+          <div class="row">
+            <button type="button" id="expRun" class="primary">Run</button>
+            <button type="button" id="expReset">Defaults</button>
+          </div>
+          <div id="expMeasuredRow" hidden>
+            <label>Measured data <input id="expMeasured" type="file" accept=".csv,.txt" /></label>
+            <p class="muted small" id="expMeasuredHint"></p>
+          </div>
+        </section>
+
+        <section data-tab="simulate">
           <h2>Lattice</h2>
           <div class="grid2">
             <label>Rows <input id="rows" type="number" min="1" max="30" value="1" /></label>
@@ -58,7 +108,7 @@
           </dl>
         </section>
 
-        <section>
+        <section data-tab="simulate">
           <h2>Scenario</h2>
           <select id="preset">
             <option value="uniform">All cells servo-driven (uniform)</option>
@@ -72,7 +122,7 @@
           </label>
         </section>
 
-        <section>
+        <section data-tab="shape" hidden>
           <h2>Target shape <span class="tag" id="shapeTag">idle</span></h2>
           <div class="grid2">
             <label>Surface
@@ -137,7 +187,7 @@
           <canvas id="tgtChart" width="320" height="120" aria-label="Height error per refinement iteration"></canvas>
         </section>
 
-        <section>
+        <section data-tab="simulate">
           <h2>Selected cell <span id="selName" class="tag">r1 c1</span></h2>
           <div class="seg" role="group" aria-label="Cell mode" id="modeSeg">
             <button type="button" data-mode="driven">Driven</button>
@@ -171,7 +221,7 @@
           </dl>
         </section>
 
-        <section>
+        <section data-tab="simulate">
           <h2>Solver</h2>
           <div class="grid2">
             <label>Mode
@@ -200,7 +250,7 @@
           </dl>
         </section>
 
-        <section>
+        <section data-tab="simulate">
           <h2>Forces <span class="tag" id="forceTag">live</span></h2>
           <button type="button" id="solveStatics">Solve static forces</button>
           <dl class="metrics">
@@ -213,7 +263,7 @@
           </dl>
         </section>
 
-        <section>
+        <section data-tab="simulate">
           <h2>Display</h2>
           <label>Colour cells by
             <select id="colorBy">
@@ -238,14 +288,14 @@
           <label class="toggle"><input type="checkbox" id="showContacts" checked /> Contact markers</label>
         </section>
 
-        <section>
+        <section data-tab="simulate">
           <h2>Die-off <span class="tag" id="dieTag">–</span></h2>
           <canvas id="dieChart" width="320" height="140" aria-label="Maximum angle change against grid distance from the selected cell"></canvas>
           <h2>Hysteresis <span class="tag" id="probeTag">no probe</span></h2>
           <canvas id="hystChart" width="320" height="160" aria-label="Probe cell angle against selected cell command"></canvas>
         </section>
 
-        <section>
+        <section data-tab="simulate">
           <h2>Export</h2>
           <div class="row">
             <button type="button" id="exportJson">State JSON</button>
@@ -261,8 +311,15 @@
     <script src="../core/solver.js"></script>
     <script src="../core/analysis.js"></script>
     <script src="../core/inverse.js"></script>
+    <script src="../core/plot.js"></script>
+    <script src="../core/paper.js"></script>
     <script src="./charts.js"></script>
     <script src="./renderer.js"></script>
     <script src="./app.js"></script>
+    <script src="./experiments.js"></script>
+    <script>
+      // Offline / installable app when served over http(s) (not from file://).
+      if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("./sw.js").catch(() => {});
+    </script>
   </body>
 </html>

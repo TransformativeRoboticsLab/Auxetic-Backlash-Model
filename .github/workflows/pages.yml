@@ -1,0 +1,52 @@
+# Publishes the RAD simulator web app (src/core + src/web) to GitHub Pages and
+# attaches a freshly generated paper-experiments report.
+# Enable once in the repository: Settings > Pages > Source: GitHub Actions.
+name: Deploy simulator to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/core/**", "src/web/**", "src/cli/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Test
+        run: node --test src/tests/
+      - name: Assemble site
+        run: |
+          mkdir -p site
+          cp -r src/core src/web site/
+          node src/cli/rad.js paper --out site/report
+          cat > site/index.html <<'HTML'
+          <!doctype html><meta charset="utf-8"><title>RAD Simulator</title>
+          <meta http-equiv="refresh" content="0; url=web/index.html">
+          <a href="web/index.html">Open the RAD simulator</a> · <a href="report/rads_simulation_report.html">Paper experiments report</a>
+          HTML
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

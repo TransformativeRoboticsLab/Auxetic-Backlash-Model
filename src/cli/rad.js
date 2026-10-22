@@ -7,13 +7,14 @@
 //   node cli/rad.js clearance  [--cols 10 --pins 3.4,3.3,3.2,3.0,2.8]     die-off reach vs pin diameter
 //   node cli/rad.js scenario   path/to/scenario.json                       scripted actions (see README)
 //   node cli/rad.js shape      [--rows 5 --cols 5 --target dome --height -8 --gravity]  inverse design to a 3D target
+//   node cli/rad.js paper      [--exp fig5,fig9] [--hifi] [--measured fig5=heights.csv]  RoboSoft 2027 paper experiments + report
 //
 // Common options: --rows --cols --hole (mm) --pin (mm) --q0 (deg) --shape rect|disk|ring
 //                 --source r,c (0-based) --out <dir> (default outputs/)
 "use strict";
 const fs = require("fs");
 const path = require("path");
-const { geometry: G, lattice: L, solver: S, analysis: A, inverse: INV } = require("../core");
+const { geometry: G, lattice: L, solver: S, analysis: A, inverse: INV, paper: PAPER } = require("../core");
 
 const DEG = Math.PI / 180;
 
@@ -238,13 +239,41 @@ function cmdShape(o) {
   write(dir, "shape_plan.json", JSON.stringify(INV.exportPlan(result), null, 2));
 }
 
-const commands = { shape: cmdShape, range: cmdRange, backlash: cmdBacklash, hysteresis: cmdHysteresis, clearance: cmdClearance, scenario: cmdScenario };
+// Every experiment of the RADs paper: summary vs paper, CSV/JSON/SVG per
+// experiment and a self-contained HTML report for collaborators.
+function cmdPaper(o) {
+  const want = o.exp ? String(o.exp).split(",") : null;
+  const measured = {};
+  if (o.measured) for (const pair of String(o.measured).split(",")) {
+    const [id, file] = pair.split("=");
+    measured[id] = PAPER.parseMeasured(fs.readFileSync(file, "utf8"));
+  }
+  const dir = outDir(o);
+  const results = [];
+  for (const e of PAPER.EXPERIMENTS) {
+    if (want ? !want.includes(e.id) : e.highFidelity && !o.hifi) continue;
+    const t0 = Date.now();
+    process.stdout.write(`${e.figure.padEnd(18)} ${e.title} ... `);
+    const r = PAPER.runExperiment(e.id, {}, measured[e.id] || null);
+    results.push(r);
+    const st = r.summary.map((x) => x.status);
+    console.log(`${((Date.now() - t0) / 1000).toFixed(1)}s  ${st.filter((x) => x === "match").length} match, ${st.filter((x) => x === "differs").length} differ`);
+    for (const x of r.summary) if (x.status !== "info") console.log(`    ${x.status === "match" ? "ok  " : "DIFF"} ${x.quantity}: paper ${x.paper} | sim ${x.sim}`);
+    fs.writeFileSync(path.join(dir, `${e.id}.csv`), PAPER.resultCSV(r));
+    fs.writeFileSync(path.join(dir, `${e.id}.json`), JSON.stringify({ ...r, charts: undefined }, null, 2));
+    (r.charts || []).forEach((svg, k) => fs.writeFileSync(path.join(dir, `${e.id}_${k + 1}.svg`), svg.replace(/currentColor/g, "#1d2330")));
+  }
+  write(dir, "rads_simulation_report.html", PAPER.reportHTML(results, { date: new Date().toISOString() }));
+  console.log(`per-experiment CSV, JSON and SVG files are in ${path.relative(process.cwd(), dir) || "."}`);
+}
+
+const commands = { paper: cmdPaper, shape: cmdShape, range: cmdRange, backlash: cmdBacklash, hysteresis: cmdHysteresis, clearance: cmdClearance, scenario: cmdScenario };
 
 function main() {
   const o = parseArgs(process.argv.slice(2));
   const cmd = commands[o._[0]];
   if (!cmd) {
-    console.log(fs.readFileSync(__filename, "utf8").split("\n").slice(1, 12).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+    console.log(fs.readFileSync(__filename, "utf8").split("\n").slice(1, 13).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
     process.exit(o._[0] ? 1 : 0);
   }
   cmd(o);

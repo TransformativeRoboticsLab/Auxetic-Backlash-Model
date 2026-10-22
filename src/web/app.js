@@ -404,8 +404,19 @@
   });
 
   // ---- main loop ---------------------------------------------------------
+  // Experiment field view: the paper model's alpha/height grid replaces the lattice.
+  let experimentMode = false;
+  function setExperimentMode(on, field) {
+    experimentMode = !!on;
+    view.setLatticeVisible(!experimentMode);
+    view.setField(experimentMode ? field : null, { exaggerate: num("exaggerate", 1) });
+    if (!experimentMode && solver) view.fit(solver);
+    $("legend").hidden = experimentMode;
+  }
+
   function tick(now) {
     requestAnimationFrame(tick);
+    if (experimentMode) { view.render(); return; }
     if (!solver) return;
     const dt = Math.min(0.05, (now - lastTime) / 1000);
     lastTime = now;
@@ -463,5 +474,5 @@
   window.addEventListener("resize", () => view.resize());
   build();
   requestAnimationFrame(tick);
-  window.RADApp = { get solver() { return solver; }, build, applyPreset, select: (i) => { selected = i; refreshSelection(); } };
+  window.RADApp = { get solver() { return solver; }, build, applyPreset, select: (i) => { selected = i; refreshSelection(); }, setExperimentMode, view };
 })();

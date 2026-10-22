@@ -2,15 +2,49 @@
   "name": "rad-lattice-v3",
   "version": "3.0.0",
   "private": true,
-  "description": "Backlash and contact simulation of RAD auxetic mechanical-metamaterial lattices (browser + Node).",
+  "description": "Backlash and contact simulation of RAD auxetic lattices, with the RoboSoft 2027 paper's experiments (browser, desktop, Node).",
   "main": "core/index.js",
   "scripts": {
-    "start": "node cli/serve.js",
+    "start": "node cli/serve.js --open",
     "test": "node --test tests/*.test.js",
     "range": "node cli/rad.js range",
     "backlash": "node cli/rad.js backlash",
     "hysteresis": "node cli/rad.js hysteresis",
-    "clearance": "node cli/rad.js clearance"
+    "clearance": "node cli/rad.js clearance",
+    "share": "node cli/serve.js --lan",
+    "paper": "node cli/rad.js paper",
+    "desktop": "electron desktop/main.js",
+    "desktop:build": "electron-builder --config.directories.output=dist"
   },
-  "engines": { "node": ">=18" }
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "electron": "31.7.7",
+    "electron-builder": "24.13.3"
+  },
+  "build": {
+    "appId": "edu.northeastern.trl.radsim",
+    "productName": "RAD Simulator",
+    "files": [
+      "core/**",
+      "web/**",
+      "desktop/**",
+      "examples/**",
+      "package.json"
+    ],
+    "extraMetadata": {
+      "main": "desktop/main.js"
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.education"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "linux": {
+      "target": "AppImage"
+    }
+  }
 }

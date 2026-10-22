@@ -366,7 +366,48 @@
 
     function render() { renderer.render(scene, camera); }
 
-    const api = { build, update, render, resize, fit, setView, setTarget, setTargetSurface, updateTargetExaggeration, showTargetSurface, pick, camera: cam, onPick: null, onUserPan: null };
+    // Grid-model field view (paper experiments): one tile per cell, sized by
+    // its dilation (pitch L sqrt(alpha)), coloured by alpha, at its modeled height.
+    let fieldGroup = null;
+    function setLatticeVisible(on) {
+      if (!meshes) return;
+      for (const m of Object.values(meshes)) if (m && m.isObject3D) m.visible = on;
+    }
+    function setField(field, opts = {}) {
+      if (fieldGroup) { scene.remove(fieldGroup); fieldGroup.traverse((o) => o.geometry && o.geometry.dispose()); fieldGroup = null; }
+      if (!field) return;
+      const L = opts.L || 35, k = opts.exaggerate || 1, n = field.rows * field.cols;
+      const geo = new THREE.BoxGeometry(1, 1, 1);
+      const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }), n);
+      const ramp = (a) => {
+        const st = [[0.17, 0.35, 0.75], [0.45, 0.68, 0.92], [0.93, 0.93, 0.9], [0.96, 0.6, 0.42], [0.78, 0.16, 0.14]];
+        const u = Math.max(0, Math.min(1, a - 1)) * 4, i = Math.min(3, Math.floor(u)), f = u - i;
+        return new THREE.Color(...st[i].map((v, j) => v + (st[i + 1][j] - v) * f));
+      };
+      const pitch = L;
+      for (let r = 0; r < field.rows; r += 1) {
+        for (let c = 0; c < field.cols; c += 1) {
+          const i = r * field.cols + c, a = field.alpha[i], side = L * Math.sqrt(a) * 0.92;
+          dummy.position.set((c - (field.cols - 1) / 2) * pitch * 1.42, (r - (field.rows - 1) / 2) * pitch * 1.42, k * (field.z ? field.z[i] : 0));
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(side, side, 3);
+          dummy.updateMatrix();
+          mesh.setMatrixAt(i, dummy.matrix);
+          mesh.setColorAt(i, ramp(a));
+        }
+      }
+      dummy.scale.set(1, 1, 1);
+      fieldGroup = new THREE.Group();
+      fieldGroup.add(mesh);
+      scene.add(fieldGroup);
+      const span = Math.max(field.cols, field.rows) * pitch * 1.42;
+      cam.target.set(0, 0, 0);
+      cam.radius = Math.max(150, span * 1.2);
+      grid.position.set(0, 0, -40);
+      updateCamera();
+    }
+
+    const api = { build, update, render, resize, fit, setView, setTarget, setTargetSurface, updateTargetExaggeration, showTargetSurface, setField, setLatticeVisible, pick, camera: cam, onPick: null, onUserPan: null };
     resize();
     return api;
   }

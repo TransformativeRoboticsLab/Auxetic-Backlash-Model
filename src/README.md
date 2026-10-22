@@ -38,6 +38,75 @@ Results go to `outputs/` as CSV/JSON (`--out <dir>` to change).
 npm test
 ```
 
+## Paper experiments (RoboSoft 2027)
+
+The **Paper experiments** tab, and `node cli/rad.js paper` on the command
+line, reproduce every simulation result in *Reconfigurable Auxetic Devices
+(RADs): Engineered Backlash as a Source of Compliance in Soft Robotic
+Surfaces*. They use the paper's own reduced-order model in `core/paper.js`:
+
+- Eq. 3 dead-band coupling on a cell grid, starting from the previous state;
+- θ = 150 − 70α;
+- a strip height model with the frame boundary condition;
+- the inverse α* map.
+
+| Experiment | What it reproduces |
+| --- | --- |
+| Eq. 1–3 | Δϕ = 5.74°, DO = 7 cells, chain propagation profile |
+| Fig. 2B | DO over (b/L, L) with the ±0.10 mm tolerance band, L ≥ 10 mm |
+| Fig. 3A | Zones without backlash (sharp) vs with backlash (graded) |
+| Fig. 3B–C | Lock-held linear gradient and expanded corners |
+| Fig. 4B | Curvature bound (one-pager pin tilt): R_min ≈ 16 mm vs ≈ 17 mm |
+| Fig. 5 | NACA 0018 and 2408 on 11×8: < 2% of chord over 10 trials |
+| Fig. 6 | 22×5 blended surface, span-wise Δθ inside the dead band |
+| Fig. 7 | 18 servos on 165 cells, full α range, surface area and its CV |
+| Fig. 8–9 | Dilation-wave transport (quasi-static track), extended sphere model |
+| Model checks | Die-off in the 3D contact model; a 20 g hold on a locked lattice |
+
+Each experiment provides:
+
+- editable parameters;
+- a **paper vs simulation** table (matches / differs / info);
+- SVG charts, data tables and the assumptions it makes;
+- a 3D view of the α field and heights;
+- CSV, JSON and SVG export, and a **Copy link** that encodes its parameters;
+- a measured-data upload (CSV) for Figs. 3B–C, 4, 5, 7 and 9, which adds
+  measured-vs-model errors (for example the Fig. 7 area MAE).
+
+**Run all** runs every experiment, then **Download report** produces one
+self-contained HTML file to send to collaborators. Runs happen in a Web
+Worker when the page is served over http.
+
+Current state: 23 quantities match the paper and 2 differ.
+
+- NACA 0018's nominal peak error is 1.7% at the cell centres (≈ 1% in the
+  paper; 0.86% at the joints). This is leading-edge discretization.
+- The 5-cell chord of the blended surface gives 3% error on its 0018 section.
+
+The Fig. 9 extended model (friction, rolling, dwell-time aging) is
+uncalibrated. It does not yet reproduce the regime ordering and is meant to
+be fitted to the tracked data. The 3D-model die-off check shows the contact
+model's joints absorbing more rotation than Eq. 3 assumes. Assumptions the
+paper does not state (zone values, lock positions, actuator placement, pin
+diameter, height-servo stroke) are listed in each experiment.
+
+```bash
+node cli/rad.js paper                  # all experiments -> outputs/*.csv|json|svg + rads_simulation_report.html
+node cli/rad.js paper --exp fig5,fig9  # selected experiments
+node cli/rad.js paper --hifi           # include the 3D contact-model checks
+node cli/rad.js paper --measured fig7=areas.csv
+```
+
+## Desktop app and sharing
+
+| Route | How |
+| --- | --- |
+| Double-click launcher (needs Node.js) | `Start RAD Simulator.command` (macOS) or `Start RAD Simulator.bat` (Windows) |
+| Installable offline app | Open it over http (`npm start`), then use Chrome/Edge **Install app**. A service worker caches it for offline use. |
+| Standalone desktop app | `npm install` once (downloads Electron), then `npm run desktop`; `npm run desktop:build` packages a .dmg, .exe or AppImage into `dist/` |
+| Same-network sharing | `npm run share` listens on your LAN and prints the address |
+| Web app for collaborators | `.github/workflows/pages.yml` publishes `core/` and `web/`, plus a freshly generated report, to GitHub Pages. Enable it under Settings > Pages > Source: GitHub Actions. |
+
 ## The model
 
 | Item | What V3 does |
@@ -220,6 +289,11 @@ core/lattice.js    topology (cells, pins, contact pairs), exact assembly, shape 
 core/solver.js     two-body cells, one-pager pin joints, quasi-static/dynamic constrained solver, forces
 core/analysis.js   pin engagement, contact, dilation, die-off, summary
 core/inverse.js    target surfaces, shape plans, closed-loop shaping (inverse design)
+core/paper.js      the RoboSoft 2027 paper's model and every experiment, CSV/HTML report
+core/plot.js       dependency-free SVG charts (browser and CLI)
+web/experiments.js Paper experiments workspace; web/worker.js runs experiments off the page
+web/sw.js, manifest.webmanifest   installable offline app (PWA)
+desktop/main.js    Electron shell; Start RAD Simulator.command / .bat launchers
 core/index.js      Node entry point
 web/               browser app (index.html, app.js, renderer.js, charts.js)
 cli/rad.js         headless experiments; cli/serve.js static server

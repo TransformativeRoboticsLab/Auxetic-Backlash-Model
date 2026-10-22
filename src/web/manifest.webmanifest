@@ -1,0 +1,13 @@
+{
+  "name": "RAD Backlash Lattice Simulator",
+  "short_name": "RAD Simulator",
+  "description": "Backlash and contact simulation of RAD auxetic lattices, with the RoboSoft 2027 paper's experiments.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f5f7",
+  "theme_color": "#2f6fde",
+  "icons": [
+    { "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
