@@ -127,6 +127,32 @@ test("an expanding cell between two XYZ anchors pops out of plane", () => {
   }
 });
 
+test("a dilating chain held at both ends pops out of plane", () => {
+  // Default axial play. Uniform drive: the chain must lengthen between its
+  // anchors, which in plane only backlash can absorb.
+  const geometry = { pinDiameter: 3.0 };
+  const u = S.createSolver(build({ rows: 1, cols: 7, geometry }));
+  u.anchor(0, true); u.anchor(6, true);
+  u.setAllModes("driven");
+  u.setAllTargets(52 * DEG);
+  for (let k = 0; k < 40; k += 1) u.step(1 / 60);
+  assert.ok(Math.max(...u.state.z.map(Math.abs)) > 10, `uniform lift ${Math.max(...u.state.z)} mm`);
+  assert.ok(qDeg(u, 3) > 51.5, `uniform drive reached ${qDeg(u, 3)}`);
+  assert.ok(A.pinReport(u).maxViolation < 2e-3);
+
+  // One actuator, others free (backlash propagation): the free cells must
+  // not be back-driven against their friction to keep the chain flat.
+  const s = S.createSolver(build({ rows: 1, cols: 7, geometry }));
+  s.anchor(0, true); s.anchor(6, true);
+  s.setAllModes("free"); s.setMode(3, "driven");
+  s.setTarget(3, 55 * DEG);
+  for (let k = 0; k < 40; k += 1) s.step(1 / 60);
+  assert.ok(Math.max(...s.state.z.map(Math.abs)) > 10, `single-actuator lift ${Math.max(...s.state.z)} mm`);
+  assert.ok(qDeg(s, 3) > 53, `driven cell reached ${qDeg(s, 3)}`);
+  s.lattice.cells.forEach((_, i) => assert.ok(qDeg(s, i) > 45 - 0.5, `cell ${i} back-driven to ${qDeg(s, i)}`));
+  assert.ok(A.pinReport(s).maxViolation < 2e-3);
+});
+
 test("a servo pushing into contact stalls at its torque and reports it", () => {
   const s = S.createSolver(build({ rows: 1, cols: 3, geometry: { pinDiameter: 3.4 } }), { servoStallTorque: 50 });
   s.setAllModes("driven");

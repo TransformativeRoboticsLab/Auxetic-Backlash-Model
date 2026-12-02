@@ -70,8 +70,10 @@
     damping: 8, // 1/s, dynamic mode
     jointStiffness: 0, // N/mm; 0 = rigid pins/contacts (indeterminate forces take the
                        // minimum-norm split), > 0 = elastic joints
-    buckleSeed: 1.0, // mm; amplitude of the trial buckling offset used when an anchored step is blocked
-    buckleDirection: 1, // +1 pop up, -1 pop down
+    buckleSeed: 1.0, // mm; smallest out-of-plane trial offset of an anchored sheet (0 = no branch search)
+    buckleGrowth: 4, // trial offsets grow by this factor ...
+    buckleMaxSeed: 16, // ... up to this amplitude, mm
+    buckleDirection: 1, // +1 pop up, -1 pop down: tried first from a flat sheet
     servoStallTorque: 180, // N mm, driven cells (micro servo ~1.8 kg cm)
     lockHoldingTorque: Infinity, // N mm, dilation-locked cells slip above this (mechanical lock)
     freeFriction: 2, // N mm, backdrive friction of free cells (0 = frictionless)
@@ -199,6 +201,7 @@
     let contactsValid = false;
     const detX = new Float64Array(nb), detY = new Float64Array(nb), detZ = new Float64Array(nb), detTh = new Float64Array(nb);
     let lastStepAccepted = true;
+    let searchSkip = 0, searchBackoff = 0; // out-of-plane branch search back-off
     let heightSeed = null; // one-shot per-cell target heights pressed in the next substep
     let anchorMoved = 0, anchorStalled = false, attemptsUsed = 0, stepHint = 1;
     let projectionResidual = 0, stallKind = "", stalledCount = 0, qpIterations = 0, time = 0;
@@ -834,12 +837,10 @@
       const acc = new Float64Array(nd);
       // Attempts: full step; full step with a thorough solve; halvings of the
       // whole step (servo and load motion); a hold step (servos still, loads
-      // applied); otherwise no motion. If the best of these is a partial
-      // servo step on a flat sheet held by two or more Z anchors, the step is
-      // also tried from a trial buckling offset, and that result is kept only
-      // when it lets the servos move further - a flat sheet is a bifurcation
-      // point that the linearised solve cannot leave on its own.
-      const attempt = (scale, loadScale, thorough, seed) => {
+      // applied); otherwise no motion. Then, on a sheet held by two or more
+      // anchors, the out-of-plane branch search below (outOfPlaneSearch).
+      // seed: signed amplitude (mm) of an out-of-plane trial offset, 0 = none.
+      const attempt = (scale, loadScale, thorough, seed = 0) => {
         restoreSaved();
         resetForces();
         acc.fill(0);
@@ -860,7 +861,7 @@
         }
         if (seed) {
           const shape = buckleShape();
-          for (let b = 0; b < nb; b += 1) if (minv[BDOF * b + 2] > 0) p[BDOF * b + 2] += params.buckleDirection * params.buckleSeed * shape[b >> 1];
+          for (let b = 0; b < nb; b += 1) if (minv[BDOF * b + 2] > 0) p[BDOF * b + 2] += seed * shape[b >> 1];
         }
         applyDx(p);
         for (let d = 0; d < nd; d += 1) acc[d] += p[d];
@@ -881,25 +882,79 @@
       const overBudget = () => qpIterations - budgetStart > params.substepBudget;
       for (const [scale, loadScale, thorough] of plan) {
         if (attemptsUsed > 0 && overBudget()) break;
-        const r = attempt(scale, loadScale, thorough, false);
+        const r = attempt(scale, loadScale, thorough);
         attemptsUsed += 1;
         used = scale; usedLoad = loadScale; worst = r.worst;
         if (r.ok) { accepted = true; break; }
       }
       if (!accepted) used = 0;
-      stepHint = accepted && used > 0 ? Math.min(1, 2 * used) : Math.max(1 / 64, stepHint / 2);
-      let zAnchors = 0;
-      anchors.forEach((a) => { if (a.lockZ) zAnchors += 1; });
-      if (used < 1 && zAnchors >= 2 && params.buckleSeed > 0 && isFlat()) {
-        const keep = accepted ? captureStep(acc) : null;
-        if (keep) { keep.used = used; keep.load = usedLoad; }
-        let improved = false;
-        for (let b = 0; 0.5 ** b > used && b <= params.stallBisections + 3 && !overBudget(); b += 1) {
-          const r = attempt(0.5 ** b, 0.5 ** b, true, true);
-          if (r.ok) { used = 0.5 ** b; usedLoad = used; worst = r.worst; accepted = true; improved = true; break; }
+
+      // Out-of-plane branch search. A flat or shallow sheet held at its
+      // boundary sits at (or near) a bifurcation: pin-to-pin distances change
+      // only to second order in z, so the linearised projection sees no
+      // out-of-plane route. It then resolves an expanding chain in plane -
+      // by stalling the servos, or by back-driving free cells against their
+      // friction - even where lifting the rigid bodies out of plane would
+      // satisfy every joint at no cost. So the step is also tried from
+      // out-of-plane trial offsets of growing amplitude, and the result with
+      // the most servo progress wins; at equal progress, the one that slips
+      // the free joints least (least frictional work). The flat result is kept
+      // whenever no out-of-plane one is better, so sheets whose dilation fits
+      // in plane are unaffected.
+      // On a lifted sheet, a search that finds nothing better is retried after
+      // 1, 3, 7, ... (at most 63) substeps, so a sheet pressed against its tilt
+      // limits does not pay for it every substep; a successful one resets it.
+      if (searchSkip > 0) searchSkip -= 1;
+      else if (params.buckleSeed > 0 && anchors.size >= 2 && !overBudget()) {
+        const slipOf = () => {
+          let s = 0;
+          for (let i = 0; i < n; i += 1) if (mode[i] === "free") s += Math.abs(cellQ(i) - qNow[i]);
+          return s;
+        };
+        const slipTol = 1e-5; // rad, summed over free cells
+        const slip = accepted ? slipOf() : Infinity;
+        if (used < 1 || slip > slipTol) {
+          let best = null, found = false;
+          if (accepted) { best = captureStep(acc); best.used = used; best.load = usedLoad; best.slip = slip; }
+          const better = (u, s) => !best || u > best.used + 1e-9
+            || (u >= best.used - 1e-9 && s < best.slip - (0.05 * best.slip + slipTol));
+          // Direction: both ways from a flat sheet (the layer stacking can
+          // favour either); once lifted, further along the existing lift.
+          let lift = 0, za = 0;
+          anchors.forEach((_, i) => { za += z[i]; });
+          za /= anchors.size;
+          for (let i = 0; i < n; i += 1) lift += z[i] - za;
+          const flat = isFlat();
+          const dirs = flat ? [params.buckleDirection, -params.buckleDirection] : [Math.sign(lift) || params.buckleDirection];
+          const scales = [];
+          for (let b = 0; b <= params.stallBisections + 3; b += 1) {
+            const sc = (used < 1 ? 1 : used) * 0.5 ** b;
+            if (used < 1 && sc <= used + 1e-12) break;
+            scales.push(sc);
+            if (used >= 1) break;
+          }
+          for (const dir of dirs) {
+            for (let amp = params.buckleSeed; amp <= params.buckleMaxSeed + 1e-9 && !overBudget(); amp *= params.buckleGrowth) {
+              // Largest feasible step from this trial offset.
+              for (const sc of scales) {
+                if (overBudget()) break;
+                const r = attempt(sc, sc, true, dir * amp);
+                attemptsUsed += 1;
+                if (!r.ok) continue;
+                const s = slipOf();
+                if (better(sc, s)) { best = captureStep(acc); best.used = sc; best.load = sc; best.slip = s; best.worst = r.worst; found = true; }
+                break;
+              }
+            }
+          }
+          if (best) { restoreStep(best, acc); worst = best.worst; used = best.used; usedLoad = best.load; accepted = true; }
+          // A flat sheet is never backed off: that is the bifurcation itself,
+          // and skipping it lets free cells slip in plane in the meantime.
+          if (found || flat) searchBackoff = 0;
+          else { searchBackoff = Math.min(6, searchBackoff + 1); searchSkip = 2 ** searchBackoff - 1; }
         }
-        if (!improved && keep) { restoreStep(keep, acc); worst = keep.worst; used = keep.used; usedLoad = keep.load; }
       }
+      stepHint = accepted && used > 0 ? Math.min(1, 2 * used) : Math.max(1 / 64, stepHint / 2);
       if (!accepted) {
         // Repair: project the current pose with no load and no servo motion.
         // It can only reduce the residual, so the next substep starts clean.
@@ -1022,7 +1077,9 @@
     }
 
     // ---- public API ---------------------------------------------------------
-    function setTarget(i, q) { target[i] = Math.max(params.qMin, Math.min(params.qMax, q)); }
+    // A new command or boundary re-arms the out-of-plane branch search at once.
+    function rearmSearch() { searchSkip = 0; searchBackoff = 0; }
+    function setTarget(i, q) { target[i] = Math.max(params.qMin, Math.min(params.qMax, q)); rearmSearch(); }
     function setAllTargets(q) { for (let i = 0; i < n; i += 1) setTarget(i, q); }
     function setMode(i, md) {
       if (!MODES.includes(md)) throw new RangeError(`Unknown cell mode ${md}`);
@@ -1036,6 +1093,7 @@
     function anchor(i, lockZ = false, clamp = false) {
       const b = 2 * i;
       anchors.set(i, { x: bx[b], y: by[b], z: bz[b], lockZ: lockZ || clamp, clamp, T: T.slice(9 * b, 9 * b + 9) });
+      rearmSearch();
       contactsValid = false;
     }
     // Move an anchored cell's bottom plate to a goal position (only given
@@ -1047,7 +1105,7 @@
     }
     // Press free bodies toward per-cell heights in the next substep (a mold).
     function pressHeights(zTargets) { heightSeed = Float64Array.from(zTargets); }
-    function release(i) { anchors.delete(i); }
+    function release(i) { anchors.delete(i); rearmSearch(); }
     function clearAnchors() { anchors.clear(); }
 
     function snapshot() {
