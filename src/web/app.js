@@ -1,7 +1,7 @@
 // UI wiring for the V3 lattice simulator.
 (function () {
   "use strict";
-  const { geometry: G, lattice: L, solver: S, analysis: A, renderer: V, charts: C, inverse: I } = window.RAD;
+  const { geometry: G, lattice: L, solver: S, analysis: A, renderer: V, charts: C, inverse: I, design: D } = window.RAD;
   const DEG = Math.PI / 180;
   const $ = (id) => document.getElementById(id);
 
@@ -86,9 +86,13 @@
     const hubRaw = $("hubPinD").value.trim();
     const hubPinDiameter = hubRaw === "" ? null : Math.min(holeDiameter, Number(hubRaw));
     const pinAxialPlay = Math.max(0, num("axialPlay", 0.5));
+    // Cell radius L scales the whole cross (arms, pads, hub) from the CAD cell.
+    const siteRadius = Math.max(4, num("cellR", G.DEFAULT_GEOMETRY.siteRadius));
+    const thickness = Math.max(0.5, num("plateT", G.DEFAULT_GEOMETRY.thickness));
+    const geometry = { ...D.scaledGeometry(siteRadius, { thickness }), holeDiameter, pinDiameter, hubPinDiameter, pinAxialPlay };
     let lattice;
     try {
-      lattice = L.buildLattice({ rows, cols, q0, geometry: { holeDiameter, pinDiameter, hubPinDiameter, pinAxialPlay }, mask: L.shapeMask($("shape").value, rows, cols) });
+      lattice = L.buildLattice({ rows, cols, q0, geometry, mask: L.shapeMask($("shape").value, rows, cols) });
     } catch (err) { alert(err.message); return; }
     if (!lattice.cells.length) { alert("The chosen shape leaves no cells; enlarge the lattice."); return; }
     solver = S.createSolver(lattice, solverParams());
@@ -97,7 +101,7 @@
     probe = null; trace = [];
     view.build(solver);
     view.setTargetSurface(null);
-    shapePlan = null; shapeGen = null;
+    shapePlan = null; shapeGen = null; frameAuto = true;
     applyPreset();
     view.fit(solver);
     const geom = lattice.geom;
@@ -328,6 +332,7 @@
     const spec = { type, height: num("tgtHeight", -8) };
     if (type === "expression") spec.expression = $("tgtExpr").value;
     if (type === "points") spec.points = targetPoints || [];
+    if (type === "design") return designResult ? designResult.target : { type: "flat" };
     return spec;
   }
   function buildShapePlan() {
@@ -338,6 +343,7 @@
     plan.strategy = $("tgtStrategy").value;
     view.setTargetSurface(plan.h, plan.frame);
     view.showTargetSurface($("tgtShow").checked);
+    setPlanFrame(plan);
     $("tgtBase").textContent = `${(plan.qBase / DEG).toFixed(2)}° · λ ${Math.max(...plan.lambda).toFixed(4)}${plan.feasible ? "" : " (beyond travel)"}`;
     $("tgtCounts").textContent = `${plan.anchors.length} / ${plan.actuators.length}`;
     return plan;
@@ -392,7 +398,7 @@
       $("shapeTag").textContent = "tip: enable gravity — without loads the sheet only leaves the plane by buckling";
     }
     shapeStop = false; shapeHistory = []; shapeResult = null;
-    shapeGen = I.shapeSteps(solver, shapePlan, { iterations: Math.max(0, Math.round(num("tgtIters", 4))), strategy: shapePlan.strategy, shouldStop: () => shapeStop });
+    shapeGen = I.shapeSteps(solver, shapePlan, { iterations: Math.max(0, Math.round(num("tgtIters", 4))), strategy: shapePlan.strategy, shouldStop: () => shapeStop, chunk: 2 });
     $("tgtStop").disabled = false; $("tgtRun").disabled = true;
     $("colorBy").value = "shapeErr";
   });
@@ -401,6 +407,150 @@
     if (!shapePlan) return;
     const out = shapeResult ? I.exportPlan(shapeResult) : I.exportPlan({ plan: shapePlan, history: [], initial: null, final: null });
     download("rad_shape_plan.json", JSON.stringify(out, null, 2), "application/json");
+  });
+
+  // ---- frame and boundary supports ---------------------------------------
+  // With a shape plan, the frame sits below the lowest anchor of the plan;
+  // otherwise it is set up the first time cells are anchored by hand.
+  let frameAuto = true;
+  function setPlanFrame(plan) {
+    const fp = D.framePlan(solver.lattice, plan);
+    view.setFrame({ baseZ: fp.baseZ, plate: fp.plate, frame: plan.frame, margin: solver.geom.siteRadius, railMax: 2.6 * solver.lattice.pitch0 });
+    view.showFrame($("showFrame").checked);
+    frameAuto = false;
+  }
+  function autoFrame() {
+    if (!frameAuto || !solver || !solver.state.anchors.size) return;
+    let zlo = Infinity;
+    solver.state.anchors.forEach((_, i) => { zlo = Math.min(zlo, solver.state.z[i]); });
+    const t = solver.geom.thickness;
+    view.setFrame({ baseZ: zlo - t - Math.max(15, 3 * t), plate: 0.6 * t + 4, frame: I.latticeFrame(solver.lattice), margin: solver.geom.siteRadius, railMax: 2.6 * solver.lattice.pitch0 });
+    view.showFrame($("showFrame").checked);
+    frameAuto = false;
+  }
+  $("showFrame").addEventListener("change", () => view.showFrame($("showFrame").checked));
+
+  // ---- design from a molding surface -------------------------------------
+  let designMap = null, designResult = null;
+  for (const [key, p] of Object.entries(D.PRODUCTS)) {
+    const o = document.createElement("option");
+    o.value = key; o.textContent = p.name;
+    $("dsgProduct").appendChild(o);
+  }
+  function designSourceChanged() {
+    const src = $("dsgSource").value;
+    $("dsgProductRow").hidden = src !== "product";
+    $("dsgFileRow").hidden = src === "product";
+    $("dsgFileOpts").hidden = src === "product";
+    $("dsgSideRow").hidden = src !== "mesh";
+    $("dsgNote").textContent = src === "product" ? D.PRODUCTS[$("dsgProduct").value].note
+      : src === "points" ? "Rows of x, y, z (comma, tab or space separated). The footprint is aligned to its long axis and resampled to a grid."
+        : "The mesh is viewed along the up axis and its top (or bottom) face becomes the molding surface.";
+    designMap = null;
+  }
+  $("dsgSource").addEventListener("change", designSourceChanged);
+  $("dsgProduct").addEventListener("change", designSourceChanged);
+  ["dsgFile", "dsgUnits", "dsgUp", "dsgSide"].forEach((id) => $(id).addEventListener("change", () => { designMap = null; }));
+  designSourceChanged();
+
+  async function loadDesignMap() {
+    const src = $("dsgSource").value;
+    if (src === "product") return D.productMap($("dsgProduct").value);
+    const f = $("dsgFile").files[0];
+    if (!f) throw new Error("Choose a file first.");
+    const scale = Number($("dsgUnits").value) || 1, up = $("dsgUp").value;
+    let hm;
+    if (src === "points") {
+      const pts = D.parseXYZ(await f.text()).map((p) => D.orient(p, up, scale));
+      hm = D.pointsToMap(pts);
+    } else {
+      const tris = /\.obj$/i.test(f.name) ? D.parseOBJ(await f.text()) : D.parseSTL(await f.arrayBuffer());
+      hm = D.meshToMap(tris, { up, scale, side: $("dsgSide").value });
+    }
+    hm.source = f.name;
+    return hm;
+  }
+  const mm = (v, d = 1) => (Number.isFinite(v) ? `${v.toFixed(d)} mm` : "flat");
+  function showDesign(r) {
+    const a = r.analysis, x = r.recommendation;
+    $("dsgSize").textContent = `${a.W.toFixed(0)} × ${a.D.toFixed(0)} × ${a.depth.toFixed(1)} mm`;
+    $("dsgRadius").textContent = `${mm(a.r95, 0)} / ${mm(a.rMin, 0)}`;
+    $("dsgSlope").textContent = `${a.slopeMaxDeg.toFixed(1)}°`;
+    $("dsgStretch").textContent = `${((a.lambdaMax - 1) * 100).toFixed(1)}% (cells give ${((x.dilation.travel - 1) * 100).toFixed(0)}%)`;
+    $("dsgStretch").className = x.dilation.feasible ? "" : "bad";
+    $("dsgKind").textContent = a.doublyCurved ? `doubly curved (K ${a.gaussMin.toExponential(1)} … ${a.gaussMax.toExponential(1)} mm⁻²)` : "singly curved (developable)";
+    $("dsgCell").textContent = `${x.siteRadius.toFixed(1)} mm / ${x.pitch.toFixed(1)} mm`;
+    $("dsgLimit").textContent = x.limitedBy;
+    $("dsgT").textContent = `${x.thickness.toFixed(1)} mm`;
+    $("dsgPin").textContent = `${x.pinDiameter.toFixed(2)} / ${x.holeDiameter.toFixed(2)} mm`;
+    $("dsgB").textContent = `${x.backlash.toFixed(2)} mm (${x.angularBacklashDeg.toFixed(2)}° per pin)`;
+    $("dsgE").textContent = `${x.axialPlay.toFixed(2)} mm`;
+    $("dsgTilt").textContent = `${x.tiltNeededDeg.toFixed(1)}° / ${x.tiltCapDeg.toFixed(1)}° (peak ${x.tiltPeakDeg.toFixed(1)}°)`;
+    $("dsgTilt").className = x.tiltPeakDeg > x.tiltCapDeg ? "warn" : "";
+    $("dsgChord").textContent = `${x.chordErrorMm.toFixed(2)} mm`;
+    $("dsgChord").className = x.chordErrorMm > 1.01 * x.limits.tolerance ? "warn" : "";
+    $("dsgGrid").textContent = `${x.rows} × ${x.cols} = ${x.cells} cells · ${x.pins} pins`;
+    $("dsgAct").textContent = x.actuatorSpacing > 1 ? `${x.actuators} (every ${x.actuatorSpacing}${x.actuatorSpacing === 2 ? "nd" : "rd"} interior cell)` : `${x.actuators} (all interior cells)`;
+    $("dsgFrame").textContent = `${x.anchors}`;
+    $("dsgSpread").textContent = `${x.dilation.angleSpreadDeg.toFixed(1)}°`;
+    const ul = $("dsgNotes");
+    ul.textContent = "";
+    for (const [txt, cls] of [...x.warnings.map((w) => [w, "warn"]), ...x.notes.map((nt) => [nt, ""])]) {
+      const li = document.createElement("li");
+      li.textContent = txt; li.className = cls;
+      ul.appendChild(li);
+    }
+  }
+  $("dsgAnalyze").addEventListener("click", async () => {
+    $("dsgTag").textContent = "analyzing…";
+    try {
+      designMap = await loadDesignMap();
+      designResult = D.designFromMap(designMap, {
+        tolerance: Math.max(0.05, num("dsgTol", 1)), maxCells: Math.max(4, Math.min(30, Math.round(num("dsgMaxCells", 30)))),
+        minSiteRadius: Math.max(4, num("dsgMinR", 8)), minBacklash: Math.max(0.02, num("dsgMinB", 0.1)),
+      });
+      showDesign(designResult);
+      $("dsgTag").textContent = designMap.source || "analyzed";
+      $("dsgApply").disabled = false; $("dsgExport").disabled = false;
+      const opt = $("tgtType").querySelector('option[value="design"]');
+      opt.disabled = false;
+    } catch (err) {
+      $("dsgTag").textContent = "could not read the surface";
+      alert(err.message || String(err));
+    }
+  });
+  $("dsgApply").addEventListener("click", () => {
+    if (!designResult) return;
+    const x = designResult.recommendation;
+    const set = (id, v) => { $(id).value = String(v); };
+    set("rows", x.rows); set("cols", x.cols);
+    set("cellR", x.siteRadius.toFixed(2)); set("plateT", x.thickness.toFixed(2));
+    set("pinD", x.pinDiameter.toFixed(2)); set("holeD", x.holeDiameter.toFixed(2)); $("hubPinD").value = "";
+    set("axialPlay", x.axialPlay.toFixed(2)); set("q0", 45); set("shape", "rect");
+    build();
+    set("tgtType", "design");
+    $("tgtType").dispatchEvent(new Event("change"));
+    set("tgtBoundary", x.boundary);
+    set("tgtActuators", x.actuatorSpacing > 1 ? `grid:${x.actuatorSpacing}` : "all");
+    set("tgtStrategy", x.strategy);
+    set("tgtOthers", "free");
+    try {
+      shapePlan = buildShapePlan();
+      showShapeError(I.shapeError(solver, shapePlan));
+      $("shapeTag").textContent = "design loaded: press Shape lattice";
+    } catch (err) { alert(err.message); }
+    view.fit(solver);
+    document.querySelector('.tabs [data-tab="shape"]').click();
+  });
+  $("dsgExport").addEventListener("click", () => {
+    if (!designResult) return;
+    const { analysis, recommendation, zOffset, heightmap } = designResult;
+    const out = {
+      schema: "rad-design.v1", source: heightmap.source, analysis, recommendation, zOffsetMm: zOffset,
+      frame: shapePlan && $("tgtType").value === "design" ? D.framePlan(solver.lattice, shapePlan) : null,
+      target: designResult.target,
+    };
+    download("rad_design.json", JSON.stringify(out, null, 2), "application/json");
   });
 
   // ---- main loop ---------------------------------------------------------
@@ -430,6 +580,7 @@
       $("targetOut").textContent = `${q.toFixed(1)}°`;
     }
     const t0 = performance.now();
+    autoFrame();
     if (shapeGen) runShapeChunk(t0);
     else if (!$("paused").checked) { solver.step(1 / 60); staticsFresh = false; }
     const ms = performance.now() - t0;

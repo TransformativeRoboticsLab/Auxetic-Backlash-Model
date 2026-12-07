@@ -156,6 +156,7 @@
     }
 
     function build(solver) {
+      setFrame(null);
       disposeMeshes();
       const { lattice, geom } = solver;
       const n = lattice.cells.length;
@@ -296,6 +297,7 @@
       };
       place(meshes.selection, frame.selected);
       place(meshes.probe, frame.probe);
+      updateFrame(solver, k, zMean, off);
     }
 
     function fit(solver, offset = [0, 0]) {
@@ -364,6 +366,93 @@
     }
     function showTargetSurface(on) { if (targetMesh) targetMesh.visible = on; }
 
+    // Frame and boundary supports: a base plate under the lattice footprint,
+    // a post under every anchored cell (as tall as that cell's height above
+    // the plate), a clamp pad under its bottom plate, and rails joining
+    // neighbouring posts around the boundary. Posts follow the anchors as
+    // they move; the plate stays at the height it was set up with.
+    // spec: { baseZ, plate (thickness), frame (lattice frame: toWorld, eu,
+    // halfU, halfV), margin, railMax (longest rail, mm) } or null.
+    let frameParts = null;
+    function setFrame(spec) {
+      if (frameParts) {
+        for (const o of [frameParts.plate, frameParts.posts, frameParts.pads, frameParts.rails]) { scene.remove(o); o.geometry.dispose(); }
+        frameParts = null;
+      }
+      if (!spec || !meshes) return;
+      const n = meshes.lower.count;
+      const f = spec.frame, margin = spec.margin ?? 20;
+      const metal = (c, extra = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.45, metalness: 0.35, ...extra });
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(2 * f.halfU + 2 * margin, 2 * Math.max(f.halfV, 10) + 2 * margin, spec.plate),
+        metal(0x7d8796, { transparent: true, opacity: 0.85 }));
+      const [cx, cy] = f.toWorld(0, 0);
+      plate.position.set(cx, cy, spec.baseZ - spec.plate / 2);
+      plate.rotation.z = Math.atan2(f.eu[1], f.eu[0]);
+      const postGeo = new THREE.CylinderGeometry(1, 1, 1, 16);
+      postGeo.rotateX(Math.PI / 2);
+      postGeo.translate(0, 0, 0.5); // unit post from z = 0 to 1
+      const posts = new THREE.InstancedMesh(postGeo, metal(0x9aa3b2), n);
+      const pads = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), metal(0xc0504d), n);
+      const railGeo = new THREE.BoxGeometry(1, 1, 1);
+      railGeo.translate(0.5, 0, 0); // unit rail from x = 0 to 1
+      const rails = new THREE.InstancedMesh(railGeo, metal(0x8a93a3), n + 4);
+      for (const m of [posts, pads, rails]) { m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; m.count = 0; }
+      [plate, posts, pads, rails].forEach((o) => scene.add(o));
+      frameParts = { plate, posts, pads, rails, spec };
+    }
+    function showFrame(on) { if (frameParts) for (const o of [frameParts.plate, frameParts.posts, frameParts.pads, frameParts.rails]) o.visible = on; }
+    const railDir = new THREE.Vector3(), xAxis = new THREE.Vector3(1, 0, 0), qRail = new THREE.Quaternion();
+    function updateFrame(solver, k, zMean, off) {
+      if (!frameParts || !frameParts.plate.visible) return;
+      const { spec, posts, pads, rails, plate } = frameParts;
+      const st = solver.state, geom = solver.geom, t = geom.thickness;
+      const disp = (zv) => zMean + k * (zv - zMean);
+      const base = disp(spec.baseZ);
+      plate.position.z = base - spec.plate / 2;
+      const r = Math.max(1.2, 0.45 * geom.padRadius);
+      const tops = [];
+      st.anchors.forEach((a, i) => {
+        // Bottom face of the anchored cell's lower plate.
+        const zTop = disp(st.z[i]) - t;
+        const h = Math.max(0.5, zTop - base);
+        dummy.position.set(st.bx[2 * i] - off[0], st.by[2 * i] - off[1], base);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(r, r, h);
+        dummy.updateMatrix();
+        posts.setMatrixAt(tops.length, dummy.matrix);
+        dummy.position.z = zTop - 0.6;
+        dummy.scale.set(2.4 * r, 2.4 * r, 1.2);
+        dummy.updateMatrix();
+        pads.setMatrixAt(tops.length, dummy.matrix);
+        // Rail band centre: just below the clamp pad, so the band that sets the
+        // boundary heights shows under the cells.
+        tops.push([st.bx[2 * i] - off[0], st.by[2 * i] - off[1], zTop - 1.2 - 1.6 * r]);
+      });
+      dummy.scale.set(1, 1, 1);
+      posts.count = pads.count = tops.length;
+      // Rails: walk the anchors around their centroid and join neighbours.
+      let nr = 0;
+      if (tops.length >= 2) {
+        let mx = 0, my = 0;
+        for (const p of tops) { mx += p[0]; my += p[1]; }
+        mx /= tops.length; my /= tops.length;
+        const ring = tops.map((p) => ({ p, a: Math.atan2(p[1] - my, p[0] - mx) })).sort((u, v) => u.a - v.a).map((o) => o.p);
+        const railMax = spec.railMax ?? Infinity;
+        for (let j = 0; j < ring.length && nr < rails.instanceMatrix.count; j += 1) {
+          const a = ring[j], b = ring[(j + 1) % ring.length];
+          if (ring.length === 2 && j === 1) break;
+          railDir.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+          const len = railDir.length();
+          if (len < 1e-6 || len > railMax) continue;
+          qRail.setFromUnitVectors(xAxis, railDir.normalize());
+          m4.compose(new THREE.Vector3(a[0], a[1], a[2]), qRail, new THREE.Vector3(len, 0.7 * r, 3.2 * r));
+          rails.setMatrixAt(nr++, m4);
+        }
+      }
+      rails.count = nr;
+      posts.instanceMatrix.needsUpdate = pads.instanceMatrix.needsUpdate = rails.instanceMatrix.needsUpdate = true;
+    }
+
     function render() { renderer.render(scene, camera); }
 
     // Grid-model field view (paper experiments): one tile per cell, sized by
@@ -407,7 +496,7 @@
       updateCamera();
     }
 
-    const api = { build, update, render, resize, fit, setView, setTarget, setTargetSurface, updateTargetExaggeration, showTargetSurface, setField, setLatticeVisible, pick, camera: cam, onPick: null, onUserPan: null };
+    const api = { build, update, render, resize, fit, setView, setTarget, setTargetSurface, updateTargetExaggeration, showTargetSurface, setFrame, showFrame, get hasFrame() { return !!frameParts; }, setField, setLatticeVisible, pick, camera: cam, onPick: null, onUserPan: null };
     resize();
     return api;
   }

@@ -91,6 +91,17 @@
           return zsum / wsum;
         };
       }
+      case "heightmap": {
+        // Regular grid { nx, ny, x0, y0, dx, dy, z[j * nx + i] } in mm, u = x,
+        // v = y; bilinear inside, edge values held outside.
+        const m = spec.heightmap;
+        if (!m || !(m.nx >= 2) || !(m.ny >= 2) || m.z.length !== m.nx * m.ny) throw new RangeError("Bad height map");
+        return (u, v) => {
+          const fx = Math.max(0, Math.min(m.nx - 1, (u - m.x0) / m.dx)), fy = Math.max(0, Math.min(m.ny - 1, (v - m.y0) / m.dy));
+          const i = Math.min(m.nx - 2, Math.floor(fx)), j = Math.min(m.ny - 2, Math.floor(fy)), a = fx - i, b = fy - j, z = m.z, n = m.nx;
+          return (1 - a) * (1 - b) * z[j * n + i] + a * (1 - b) * z[j * n + i + 1] + (1 - a) * b * z[(j + 1) * n + i] + a * b * z[(j + 1) * n + i + 1];
+        };
+      }
       default: throw new RangeError(`Unknown target type ${spec.type}`);
     }
   }
@@ -216,12 +227,16 @@
     const n = solver.lattice.cells.length;
     // Shapes are matched to ~0.01 mm, so "settled" means moving < 2 um per substep.
     const settleSteps = opt.settleSteps ?? 400, settleTol = opt.settleTol ?? 2e-3;
-    // Settle in chunks so a caller (the browser) gets control every few substeps.
+    // Settle in chunks so a caller (the browser) gets control every few
+    // substeps; a small chunk keeps a page responsive on large or bent
+    // sheets. At least 2: solver.settle(k) can only report convergence
+    // (by returning fewer than k substeps) when k >= 2.
+    const chunk = Math.max(2, opt.chunk ?? 8);
     function* settle(k = settleSteps) {
       for (let done = 0; done < k;) {
-        const r = solver.settle(Math.min(8, k - done), settleTol);
+        const r = solver.settle(Math.min(chunk, k - done), settleTol);
         done += r;
-        if (r < 8) return;
+        if (r < Math.min(chunk, k - done + r)) return;
         yield { phase: "settling" };
       }
     }
@@ -250,7 +265,7 @@
       const press = opt.moldSteps ?? 200;
       for (let k = 0; k < press; k += 1) {
         solver.pressHeights(heights()); solver.substep(1 / 240);
-        if (k % 8 === 7) yield { phase: "pressing" };
+        if ((k + 1) % chunk === 0) yield { phase: "pressing" };
       }
       yield* settle(200);
       const pressed = shapeError(solver, plan);

@@ -906,9 +906,18 @@
       // limits does not pay for it every substep; a successful one resets it.
       if (searchSkip > 0) searchSkip -= 1;
       else if (params.buckleSeed > 0 && anchors.size >= 2 && !overBudget()) {
+        // Slip that matters here is back-driving: free cells turned against
+        // the way the servos are moving (an expanding chain kept flat by
+        // contracting its free cells). Free cells dragged along with the
+        // servos, or moved by anchors, are ordinary propagation and do not
+        // start a search.
+        let driveSign = 0;
+        for (let i = 0; i < n; i += 1) if (mode[i] === "driven") driveSign += Math.sign(desired[i] - qNow[i]);
+        driveSign = Math.sign(driveSign);
         const slipOf = () => {
           let s = 0;
-          for (let i = 0; i < n; i += 1) if (mode[i] === "free") s += Math.abs(cellQ(i) - qNow[i]);
+          if (!driveSign) return 0;
+          for (let i = 0; i < n; i += 1) if (mode[i] === "free") s += Math.max(0, -driveSign * (cellQ(i) - qNow[i]));
           return s;
         };
         const slipTol = 1e-5; // rad, summed over free cells

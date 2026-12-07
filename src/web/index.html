@@ -53,6 +53,7 @@
         <nav class="tabs" role="tablist" aria-label="Workspace">
           <button type="button" role="tab" data-tab="simulate" aria-selected="true">Simulate</button>
           <button type="button" role="tab" data-tab="experiments" aria-selected="false">Paper experiments</button>
+          <button type="button" role="tab" data-tab="design" aria-selected="false">Design</button>
           <button type="button" role="tab" data-tab="shape" aria-selected="false">Target shape</button>
         </nav>
 
@@ -85,6 +86,8 @@
           <div class="grid2">
             <label>Rows <input id="rows" type="number" min="1" max="30" value="1" /></label>
             <label>Columns <input id="cols" type="number" min="1" max="30" value="10" /></label>
+            <label>Cell radius L (mm) <input id="cellR" type="number" min="4" max="80" step="0.1" value="22.1" /></label>
+            <label>Plate t (mm) <input id="plateT" type="number" min="0.5" max="20" step="0.1" value="4" /></label>
             <label>Hole Ø (mm) <input id="holeD" type="number" min="0.5" max="6" step="0.05" value="3.4" /></label>
             <label>Pin Ø (mm) <input id="pinD" type="number" min="0.5" max="6" step="0.05" value="3.0" /></label>
             <label>Centre pin Ø (mm) <input id="hubPinD" type="number" min="0.5" max="6" step="0.05" placeholder="same" /></label>
@@ -122,6 +125,79 @@
           </label>
         </section>
 
+        <section data-tab="design" hidden>
+          <h2>Design from a molding surface <span class="tag" id="dsgTag">no shape yet</span></h2>
+          <p class="muted small">Give the surface a part is formed on. The tool sizes the cells, backlash and frame of a RAD lattice that can hold it, then builds that lattice.</p>
+          <label>Surface source
+            <select id="dsgSource">
+              <option value="product">Example product</option>
+              <option value="points">Points file (x, y, z)</option>
+              <option value="mesh">Product mesh (STL or OBJ)</option>
+            </select>
+          </label>
+          <label id="dsgProductRow">Example product <select id="dsgProduct"></select></label>
+          <label id="dsgFileRow" hidden>File <input id="dsgFile" type="file" accept=".csv,.txt,.xyz,.pts,.stl,.obj" /></label>
+          <div class="grid2" id="dsgFileOpts" hidden>
+            <label>File units
+              <select id="dsgUnits">
+                <option value="1">mm</option>
+                <option value="10">cm</option>
+                <option value="1000">m</option>
+                <option value="25.4">inch</option>
+              </select>
+            </label>
+            <label>Up axis
+              <select id="dsgUp">
+                <option value="z">Z up</option>
+                <option value="y">Y up</option>
+                <option value="x">X up</option>
+              </select>
+            </label>
+            <label id="dsgSideRow">Mold against
+              <select id="dsgSide">
+                <option value="top">Top face</option>
+                <option value="bottom">Bottom face</option>
+              </select>
+            </label>
+          </div>
+          <p class="muted small" id="dsgNote"></p>
+          <div class="grid2">
+            <label>Chord tolerance (mm) <input id="dsgTol" type="number" min="0.05" max="20" step="0.05" value="1" /></label>
+            <label>Max cells per side <input id="dsgMaxCells" type="number" min="4" max="30" step="1" value="30" /></label>
+            <label>Smallest cell radius (mm) <input id="dsgMinR" type="number" min="4" max="40" step="0.5" value="8" /></label>
+            <label>Smallest backlash (mm) <input id="dsgMinB" type="number" min="0.02" max="1" step="0.01" value="0.1" /></label>
+          </div>
+          <div class="row">
+            <button type="button" id="dsgAnalyze">Analyze shape</button>
+            <button type="button" id="dsgApply" class="primary" disabled>Build this design</button>
+            <button type="button" id="dsgExport" disabled>Design JSON</button>
+          </div>
+          <h3>Surface</h3>
+          <dl class="metrics">
+            <div><dt>footprint × depth</dt><dd id="dsgSize">–</dd></div>
+            <div><dt>tightest radius (95% / min)</dt><dd id="dsgRadius">–</dd></div>
+            <div><dt>steepest slope</dt><dd id="dsgSlope">–</dd></div>
+            <div><dt>in-plane stretch needed</dt><dd id="dsgStretch">–</dd></div>
+            <div><dt>curvature</dt><dd id="dsgKind">–</dd></div>
+          </dl>
+          <h3>Recommended lattice</h3>
+          <dl class="metrics">
+            <div><dt>cell radius L / pitch</dt><dd id="dsgCell">–</dd></div>
+            <div><dt>set by</dt><dd id="dsgLimit">–</dd></div>
+            <div><dt>plate thickness t</dt><dd id="dsgT">–</dd></div>
+            <div><dt>pin Ø / hole Ø</dt><dd id="dsgPin">–</dd></div>
+            <div><dt>backlash b = D − d</dt><dd id="dsgB">–</dd></div>
+            <div><dt>axial play e</dt><dd id="dsgE">–</dd></div>
+            <div><dt>joint tilt needed / available</dt><dd id="dsgTilt">–</dd></div>
+            <div><dt>chord error between cells</dt><dd id="dsgChord">–</dd></div>
+            <div><dt>lattice</dt><dd id="dsgGrid">–</dd></div>
+            <div><dt>actuated cells</dt><dd id="dsgAct">–</dd></div>
+            <div><dt>frame posts (perimeter)</dt><dd id="dsgFrame">–</dd></div>
+            <div><dt>angle spread (28–62° travel)</dt><dd id="dsgSpread">–</dd></div>
+          </dl>
+          <ul class="notes" id="dsgNotes"></ul>
+        </section>
+
         <section data-tab="shape" hidden>
           <h2>Target shape <span class="tag" id="shapeTag">idle</span></h2>
           <div class="grid2">
@@ -134,6 +210,7 @@
                 <option value="wave">Wave</option>
                 <option value="expression">Expression z(un, vn)</option>
                 <option value="points">Points file (u, v, z mm)</option>
+                <option value="design" disabled>Designed surface (Design tab)</option>
               </select>
             </label>
             <label>Height H (mm) <input id="tgtHeight" type="number" step="0.5" value="-8" /></label>
@@ -286,6 +363,7 @@
           </label>
           <label class="toggle"><input type="checkbox" id="showPins" checked /> Pins (red = at clearance, deeper = more force)</label>
           <label class="toggle"><input type="checkbox" id="showContacts" checked /> Contact markers</label>
+          <label class="toggle"><input type="checkbox" id="showFrame" checked /> Frame and boundary supports</label>
         </section>
 
         <section data-tab="simulate">
@@ -311,6 +389,7 @@
     <script src="../core/solver.js"></script>
     <script src="../core/analysis.js"></script>
     <script src="../core/inverse.js"></script>
+    <script src="../core/design.js"></script>
     <script src="../core/plot.js"></script>
     <script src="../core/paper.js"></script>
     <script src="./charts.js"></script>
