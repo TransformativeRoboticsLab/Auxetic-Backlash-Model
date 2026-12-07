@@ -231,6 +231,62 @@ Other `shape` options: `--strategy mold`, `--boundary perimeter|ends|corners|non
 `outputs/shape_cells.csv` (per-cell height, target and error) and
 `outputs/shape_plan.json` (anchors, actuated angles and error history).
 
+## Design from a molding surface
+
+`core/design.js` (the **Design** tab) goes the other way: it starts from the
+surface a part has to be formed on and specifies the lattice that can hold it.
+
+**Input.** One of:
+
+- an example product (shallow dish, contoured seat pan, car door skin, wing
+  skin panel, helmet crown, boat hull section), at real size;
+- a points file of `x, y, z` rows in any frame (mm, cm, m or inch; Z, Y or X
+  up). The footprint is turned so its long axis runs along the lattice
+  columns, binned onto a grid, gaps filled and lightly smoothed;
+- an STL (binary or ASCII) or OBJ mesh of an example product. It is viewed
+  along the up axis and its top face (or bottom face, mirrored as the mold
+  sees it) becomes the molding surface.
+
+**Analysis.** Footprint, depth, steepest slope, principal curvatures from the
+second fundamental form of the graph surface, Gaussian curvature (singly or
+doubly curved), and the in-plane stretch λ = (1 + |∇z|²)^¼ a flat sheet needs.
+
+**Sizing rules.**
+
+- *Cell size.* A chord of length p on a curve of radius R misses it by the
+  sagitta p²/(8R), so the pitch is the largest p with p²/(8 R₉₅) ≤ tolerance
+  (R₉₅ is the 95th-percentile radius, so one noisy sample cannot set the
+  lattice). It is then clamped to at most 30 cells per side, at least 4
+  across, and an 8–60 mm cell radius. The cross is scaled from the CAD cell
+  (radius 22.1 mm, plate 4 mm, pin 3 mm).
+- *Backlash.* Neighbours on curvature κ tilt by θ = κp relative to each other.
+  A floating pin tilts at most α_max = 2θ_plate(d, D, t), and that tilt shares
+  the backlash budget |e|/b + |α|/α_max ≤ 1 with in-plane play, so half the
+  budget is given to tilt: b = D − d is the smallest clearance with
+  α_max ≥ 2θ (rounded up to 0.05 mm).
+- *Axial play.* The preload limit α ≤ e/r_c gives e = 1.2 θ r_c, capped at half
+  the plate thickness.
+- *Actuators.* Free play per edge is about 3 arcsin(b/L) (the simulated
+  die-off). Where the dilation angle changes by less than that per cell, free
+  cells follow and every 2nd or 3rd cell is actuated; otherwise every
+  interior cell.
+- *Travel.* Cells dilate about 13% between 28° and 62°. Surfaces needing more
+  stretch are flagged.
+- *Frame.* Perimeter cells are anchored on posts standing on a base plate,
+  each post as tall as the surface height over that cell. Rails join the
+  posts and set the boundary heights. The target is offset so the anchored
+  cells sit at z = 0 on average.
+
+**Build this design** sets the lattice inputs (rows, columns, cell radius L,
+plate t, pin and hole Ø, axial play), builds it, and loads the surface into
+**Target shape** with the recommended boundary, actuators and the mold, lock,
+correct strategy. Free-form shaping without gravity leaves the interior
+where buckling puts it, which is far less accurate. For example, the
+recommended seat pan is held to under 0.01 mm RMS by mold, lock, correct,
+and the dish to 2.6 mm RMS (8% of its range, since it needs 8% stretch).
+Free-form shaping leaves 26–41% error on these designs. **Design JSON**
+exports the analysis, the specification and the frame post heights.
+
 ## Using the browser app
 
 - Click a cell to select it. Shift-click to set a **probe**: the hysteresis
@@ -242,8 +298,9 @@ Other `shape` options: `--strategy mold`, `--boundary perimeter|ends|corners|non
   anchor, a vertical load, and a sweep that cycles the target between two
   angles. Readouts show the top-vs-bottom tilt and offset, the servo torque,
   and the anchor reaction.
-- **Lattice**: hole/pin Ø, centre-pin Ø, and axial play e. Readouts show
-  θ_max, α_max and the preload limit.
+- **Lattice**: cell radius L (scales the whole cross), plate thickness t,
+  hole/pin Ø, centre-pin Ø, and axial play e. Readouts show θ_max, α_max and
+  the preload limit.
 - **Forces**: live values (exact at rest) and **Solve static forces**.
 - **Exaggerate out-of-plane**: magnifies heights and plate tilts for display,
   since real tilts are fractions of a degree.
@@ -259,6 +316,10 @@ Other `shape` options: `--strategy mold`, `--boundary perimeter|ends|corners|non
   **Shape lattice** runs the plan and the refinement live, showing the error
   history and colouring cells by height − target. **Plan JSON** exports the
   result.
+- **Design**: see "Design from a molding surface" above.
+- **Frame and boundary supports** (Display): a base plate, a post under
+  every anchored cell, a clamp pad, and rails joining the posts around the
+  boundary. Posts follow the anchors as they move.
 
 ## Scenario files
 
@@ -289,6 +350,7 @@ core/lattice.js    topology (cells, pins, contact pairs), exact assembly, shape 
 core/solver.js     two-body cells, one-pager pin joints, quasi-static/dynamic constrained solver, forces
 core/analysis.js   pin engagement, contact, dilation, die-off, summary
 core/inverse.js    target surfaces, shape plans, closed-loop shaping (inverse design)
+core/design.js     molding-surface import (points, STL, OBJ, products), curvature analysis, lattice sizing, frame
 core/paper.js      the RoboSoft 2027 paper's model and every experiment, CSV/HTML report
 core/plot.js       dependency-free SVG charts (browser and CLI)
 web/experiments.js Paper experiments workspace; web/worker.js runs experiments off the page
